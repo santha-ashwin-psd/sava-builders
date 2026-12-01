@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  KRA_PIN_RE, isCertExpired, matchesFilter, countsFor, matchesSearch, validateContractor, contractorInitials, todayISO, cleanPhone,
+  KRA_PIN_RE, REGISTRATION_STATUSES, registrationOf, isCertExpired, matchesFilter, countsFor, matchesSearch, validateContractor, contractorInitials, todayISO, cleanPhone,
 } from "./labourContractor.js";
 
 const TODAY = "2026-11-19";
@@ -50,7 +50,7 @@ describe("filters, counts, search", () => {
 
 describe("validateContractor", () => {
   it("passes a complete new contractor", () => { expect(validateContractor(ok, list, "")).toEqual({}); });
-  it("requires name, id, pin and expiry", () => {
+  it("requires name, id, pin and expiry when Registered (and when no status is set)", () => {
     expect(Object.keys(validateContractor({}, list, "")).sort()).toEqual(["contractor_name", "id_no", "kra_pin", "tax_cert_expiry"]);
   });
   it("rejects a bad pin format", () => { expect(validateContractor({ ...ok, kra_pin: "123" }, list, "").kra_pin).toMatch(/Invalid KRA PIN/); });
@@ -62,6 +62,27 @@ describe("validateContractor", () => {
   });
   it("lets an expired certificate be saved (renewal is an edit)", () => {
     expect(validateContractor({ ...ok, tax_cert_expiry: "2020-01-01" }, list, "")).toEqual({});
+  });
+});
+describe("Registered / Unregistered", () => {
+  it("lists the two statuses and treats a missing status as Registered", () => {
+    expect(REGISTRATION_STATUSES).toEqual(["Registered", "Unregistered"]);
+    expect(registrationOf({})).toBe("Registered");
+    expect(registrationOf({ registration_status: "Unregistered" })).toBe("Unregistered");
+  });
+  it("Registered still needs everything", () => {
+    expect(Object.keys(validateContractor({ registration_status: "Registered" }, list, "")).sort())
+      .toEqual(["contractor_name", "id_no", "kra_pin", "tax_cert_expiry"]);
+  });
+  it("Unregistered needs only the name", () => {
+    expect(validateContractor({ registration_status: "Unregistered", contractor_name: "Juma" }, list, "")).toEqual({});
+    expect(Object.keys(validateContractor({ registration_status: "Unregistered" }, list, ""))).toEqual(["contractor_name"]);
+  });
+  it("Unregistered may still enter a KRA PIN, which is then checked", () => {
+    const u = { registration_status: "Unregistered", contractor_name: "Juma" };
+    expect(validateContractor({ ...u, kra_pin: "123" }, list, "").kra_pin).toMatch(/Invalid KRA PIN/);
+    expect(validateContractor({ ...u, kra_pin: "A012345678X" }, list, "").kra_pin).toMatch(/already belongs to/);
+    expect(validateContractor({ ...u, kra_pin: "A999999999Z" }, list, "")).toEqual({});
   });
 });
 describe("phone input", () => {

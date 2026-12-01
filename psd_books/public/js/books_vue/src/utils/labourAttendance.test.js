@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
 	saturdayISO, fridayISO, weekLabel, weekTitleDates, ordinal, dayDates, daysOf, figures, totalsOf, mergeRows, rowError,
-	sheetBlockers, validateSheet, matchesFilter, countsFor, kpiFor, matchesSearch, actionState, canDelete, amendedNames, toDoc, printHtml, DAYS, cleanNumber, gradeLabel, GRADES,
+	sheetBlockers, validateSheet, matchesFilter, countsFor, kpiFor, matchesSearch, actionState, canDelete, amendedNames, toDoc, printHtml, DAYS, cleanNumber, gradeLabel, GRADES, canTick,
 } from "./labourAttendance.js";
 
 const row = (days = 7, o = {}) => ({
@@ -67,6 +67,43 @@ describe("mergeRows", () => {
 	});
 });
 
+describe("workers moved to another project", () => {
+	const base = [row(0, { employee: "E1" })];
+	it("keeps a saved row of a worker not on the project, locked", () => {
+		const saved = [row(2, { employee: "E1" }), row(3, { employee: "E7", employee_name: "Moved" })];
+		const { rows } = mergeRows(base, saved);
+		const moved = rows.find((r) => r.employee === "E7");
+		expect(moved.locked).toBe(true);
+		expect(daysOf(moved)).toBe(3);
+		expect(rows.find((r) => r.employee === "E1").locked).toBe(false);
+	});
+	it("no day of a locked row can be touched, ticked or not", () => {
+		const { rows } = mergeRows(base, [row(2, { employee: "E7" })]);
+		const moved = rows[rows.length - 1];
+		for (const d of DAYS) expect(canTick(moved, d.key)).toBe(false);
+		expect(canTick(row(0), "d_mon")).toBe(true);    // an ordinary row is free
+	});
+	it("a kept row with no name gets the worker's name and ID", () => {
+		const { rows } = mergeRows(base, [row(2, { employee: "E7", employee_name: "", id_no: "" })], { E7: { worker_name: "Moved Man", id_no: "99" } });
+		const moved = rows.find((r) => r.employee === "E7");
+		expect([moved.employee_name, moved.id_no]).toEqual(["Moved Man", "99"]);
+		const kept = mergeRows(base, [row(2, { employee: "E7", employee_name: "Saved", id_no: "5" })], { E7: { worker_name: "Other", id_no: "9" } }).rows.find((r) => r.employee === "E7");
+		expect([kept.employee_name, kept.id_no]).toEqual(["Saved", "5"]);   // a name already there is kept
+	});
+	it("a day taken on another sheet is closed and cleared", () => {
+		const b = [row(0, { employee: "E1", taken: { d_sat: "05", d_sun: "05" } })];
+		expect(canTick(b[0], "d_sat")).toBe(false);
+		expect(canTick(b[0], "d_mon")).toBe(true);
+		const { rows } = mergeRows(b, [row(3, { employee: "E1" })]);   // typed Sat, Sun, Mon
+		expect([rows[0].d_sat, rows[0].d_sun, rows[0].d_mon]).toEqual([0, 0, 1]);
+	});
+	it("a locked worker with no day left disappears", () => {
+		const first = mergeRows(base, [row(1, { employee: "E7" })]).rows;
+		first.find((r) => r.employee === "E7").d_sat = 0;
+		expect(mergeRows(base, first).rows.map((r) => r.employee)).toEqual(["E1"]);
+	});
+});
+
 describe("blockers and errors", () => {
 	it("needs someone ticked", () => { expect(sheetBlockers([row(0)])).toHaveLength(1); });
 	it("needs a rate for a paid employee only", () => {
@@ -82,9 +119,14 @@ describe("blockers and errors", () => {
 	});
 	it("passes a good sheet", () => { expect(sheetBlockers([row(6), row(0, { employee: "E2", rate: 0 })])).toEqual([]); });
 	it("validates the form", () => {
-		expect(validateSheet({ week_date: "" }, [row()]).week_date).toBeTruthy();
-		expect(validateSheet({ week_date: "2026-10-24" }, []).week_date).toBeTruthy();
-		expect(validateSheet({ week_date: "2026-10-24" }, [row()])).toEqual({});
+		expect(validateSheet({ project: "P1", week_date: "" }, [row()]).week_date).toBeTruthy();
+		expect(validateSheet({ project: "P1", week_date: "2026-10-24" }, []).week_date).toBeTruthy();
+		expect(validateSheet({ project: "P1", week_date: "2026-10-24" }, [row()])).toEqual({});
+	});
+	it("needs a project", () => {
+		expect(validateSheet({ project: "", week_date: "2026-10-24" }, [row()])).toEqual({ project: "Select the project" });
+		expect(validateSheet({ week_date: "2026-10-24" }, []).project).toBeTruthy();
+		expect(validateSheet({ week_date: "2026-10-24" }, []).week_date).toBeUndefined();   // no project yet: no "no workers" message
 	});
 });
 
@@ -93,6 +135,10 @@ describe("list and actions", () => {
 	it("filters and counts", () => {
 		expect(countsFor(list)).toEqual({ all: 5, draft: 2, pending: 1, approved: 1, submitted: 1, cancelled: 0 });
 		expect(list.filter((s) => matchesFilter(s, "draft")).map((s) => s.name)).toEqual(["A", "B"]);
+	});
+	it("searches the project name too", () => {
+		expect(matchesSearch({ name: "01", status: "Draft", week_start: "2026-10-24", project_label: "Kilimani Apartments" }, "kilimani")).toBe(true);
+		expect(matchesSearch({ name: "01", status: "Draft", week_start: "2026-10-24", project_label: "Kilimani Apartments" }, "westlands")).toBe(false);
 	});
 	it("searches name, status and week", () => {
 		expect(matchesSearch({ name: "LAS-2026-0001", status: "Draft", week_start: "2026-10-24" }, "oct")).toBe(true);
@@ -114,8 +160,8 @@ describe("list and actions", () => {
 
 describe("toDoc and print", () => {
 	it("sends only the typed values", () => {
-		const d = toDoc({ name: "LAS-1", week_date: "2026-10-27" }, [row(2, { rate: "700", ot_hours: "", employee_name: "Ann" })], "CO");
-		expect(d.week_start).toBe("2026-10-27"); expect(d.name).toBe("LAS-1"); expect(d.company).toBe("CO");
+		const d = toDoc({ name: "LAS-1", project: "P1", week_date: "2026-10-27" }, [row(2, { rate: "700", ot_hours: "", employee_name: "Ann" })], "CO");
+		expect(d.week_start).toBe("2026-10-27"); expect(d.project).toBe("P1"); expect(d.name).toBe("LAS-1"); expect(d.company).toBe("CO");
 		expect(d.lines[0]).toEqual({ employee: "E1", grade: "C", area_of_work: "Casting", d_sat: 1, d_sun: 1, d_mon: 0, d_tue: 0, d_wed: 0, d_thu: 0, d_fri: 0, rate: 700, ot_hours: 0, sha: 125 });
 		expect(toDoc({ week_date: "2026-10-27" }, [], "CO").name).toBeUndefined();
 	});
@@ -124,6 +170,8 @@ describe("toDoc and print", () => {
 		expect(h).toContain("WEEKLY WAGES PAYMENT SHEET 24/10/26 TO 30/10/26");
 		expect(h).toContain("24TH"); expect(h).toContain("SIGNATURE"); expect(h).toContain("A &lt;b&gt;");
 		expect(h).toContain("<b>3,258</b>"); expect(h).toContain("82.5");
+		expect(h).not.toContain("PROJECT:");
+		expect(printHtml("2026-10-27", [row(1)], "Kilimani <1>")).toContain("PROJECT: Kilimani &lt;1&gt;");
 	});
 });
 

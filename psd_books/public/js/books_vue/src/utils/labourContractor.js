@@ -7,6 +7,13 @@ export const KRA_PIN_RE = /^[AP][0-9]{9}[A-Z]$/;
 
 export const CONTRACTOR_TYPES = ["Individual", "Company"];
 
+// Registered: name, ID/registration no., KRA PIN and tax certificate expiry are required.
+// Unregistered (no KRA PIN): only the name is required; a KRA PIN, if entered, is still checked.
+export const REGISTRATION_STATUSES = ["Registered", "Unregistered"];
+
+// Records saved before the status existed have none: they are Registered.
+export function registrationOf(c) { return (c && c.registration_status) || "Registered"; }
+
 export function todayISO(d = new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
@@ -53,15 +60,16 @@ export function matchesSearch(c, q) {
 // Returns { field: message }. `list` = loaded contractors, `editingName` = name being edited ("" for new).
 export function validateContractor(form, list = [], editingName = "") {
   const e = {};
+  const registered = registrationOf(form) === "Registered";
   if (!String(form.contractor_name || "").trim()) e.contractor_name = "Name is required";
-  if (!String(form.id_no || "").trim()) e.id_no = "ID or registration no. is required";
+  if (registered && !String(form.id_no || "").trim()) e.id_no = "ID or registration no. is required";
   const pin = String(form.kra_pin || "").trim().toUpperCase();
-  if (!pin) e.kra_pin = "KRA PIN is required";
+  if (!pin) { if (registered) e.kra_pin = "KRA PIN is required"; }
   else if (!KRA_PIN_RE.test(pin)) e.kra_pin = "Invalid KRA PIN. Expected format: A123456789Z";
   else {
     const dup = list.find((c) => String(c.kra_pin || "").toUpperCase() === pin && c.name !== editingName);
     if (dup) e.kra_pin = "KRA PIN " + pin + " already belongs to " + (dup.contractor_name || dup.name);
   }
-  if (!form.tax_cert_expiry) e.tax_cert_expiry = "Tax certificate expiry is required";
+  if (registered && !form.tax_cert_expiry) e.tax_cert_expiry = "Tax certificate expiry is required";
   return e;
 }

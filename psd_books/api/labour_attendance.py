@@ -1,8 +1,8 @@
 """Labour Attendance Sheet API (Sava Phase 2). Rules live in invoicing/doctype/labour_attendance_sheet/labour_attendance_sheet.py.
 
 Endpoints
-- preview(week_date, name=None) (GET): the week (Saturday to Friday), any other sheet for that week, and one baseline row per
-  Active Labour Worker (no days ticked; grade from the worker's Skilled / Unskilled, area, rate and SHA carried from the latest earlier sheet)
+- preview(week_date, project, name=None) (GET): the week (Saturday to Friday), any other sheet for that week and project, and one baseline row per
+  Active Labour Worker of the project (workers with no project are left out; no days ticked; grade from the worker's Skilled / Unskilled, area, rate and SHA carried from the latest earlier sheet)
 - send_for_approval(name) (POST): Draft / Sent back -> Pending approval, after a fresh check
 - approve_sheet(name) (POST): Pending approval -> Approved; Director only (a Books Admin is not enough)
 - send_back_sheet(name, reason) (POST): Pending approval -> Sent back; Director only, reason required
@@ -20,7 +20,7 @@ from frappe.utils import now_datetime
 from psd_books.invoicing.doctype.labour_attendance_sheet import labour_attendance_sheet as rules
 
 DOCTYPE = rules.DOCTYPE
-FIELDS = ["name", "status", "week_start", "week_end", "total_amount", "raised_by", "approved_by", "approved_on",
+FIELDS = ["name", "status", "project", "week_start", "week_end", "total_amount", "raised_by", "approved_by", "approved_on",
 	"submitted_by", "submitted_on", "rejection_reason", "cancelled_by", "cancelled_on", "cancel_reason", "amends_sheet"]
 LINE_FIELDS = rules.LINE_KEYS + ("days", "ot_amount", "total")
 
@@ -42,22 +42,28 @@ def _summary(doc):
 
 
 @frappe.whitelist(allow_guest=False, methods=["GET"])
-def preview(week_date, name=None):
+def preview(week_date, project=None, name=None):
 	from psd_books.utils.access import assert_can
 	assert_can(DOCTYPE, "read")
+	project = (project or "").strip()
+	if not project:
+		frappe.throw(_("Select the project"))
 	ws = rules.saturday_of(week_date)
 	company = frappe.db.get_value(DOCTYPE, name, "company") if name else None
 	if not company:
 		from psd_books.utils.tenancy import _is_bypass, get_user_company
 		company = "" if _is_bypass(frappe.session.user) else (get_user_company(frappe.session.user) or "")
-	filters = {"week_start": ws, "name": ["!=", name or ""], "status": ["!=", rules.CANCELLED]}
+	filters = {"week_start": ws, "project": project, "name": ["!=", name or ""], "status": ["!=", rules.CANCELLED]}
 	if company:
 		filters["company"] = company
 	existing = frappe.get_all(DOCTYPE, filters=filters, pluck="name")
-	rows = rules.baseline_rows(ws, company)
+	rows = rules.baseline_rows(ws, company, project)
+	taken = rules.taken_days(ws, name, [r["employee"] for r in rows])
 	for r in rows:
 		r.update(rules.figures(r))
-	return {"week_start": ws, "week_end": rules.friday_of(ws), "existing_sheet": existing[0] if existing else None, "rows": rows}
+		r["taken"] = taken.get(r["employee"], {})
+	saved = frappe.db.sql_list("select distinct employee from `tabLabour Attendance Line` where parent = %s", name) if name else []
+	return {"workers": rules.worker_info(saved), "week_start": ws, "week_end": rules.friday_of(ws), "project": project, "existing_sheet": existing[0] if existing else None, "rows": rows}
 
 
 @frappe.whitelist(allow_guest=False, methods=["POST"])

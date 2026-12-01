@@ -40,16 +40,22 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "registration_status",
+   "fieldtype": "Select",
+   "label": "Registration Status",
+   "options": "Registered\nUnregistered",
+   "default": "Registered",
+   "in_list_view": 1
+  },
+  {
    "fieldname": "id_no",
    "fieldtype": "Data",
-   "label": "ID or Registration No.",
-   "reqd": 1
+   "label": "ID or Registration No."
   },
   {
    "fieldname": "kra_pin",
    "fieldtype": "Data",
    "label": "KRA PIN",
-   "reqd": 1,
    "search_index": 1,
    "in_list_view": 1
   },
@@ -57,7 +63,6 @@
    "fieldname": "tax_cert_expiry",
    "fieldtype": "Date",
    "label": "Tax Certificate Expiry",
-   "reqd": 1,
    "in_list_view": 1
   },
   {

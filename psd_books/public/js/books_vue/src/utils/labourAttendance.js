@@ -77,26 +77,34 @@ export function totalsOf(rows) {
 	return out;
 }
 
-// Rows for the screen: the server's baseline (one per Active worker) with the values already typed or saved.
-// A row of a worker no longer in the baseline is dropped unless it has a day ticked. added = names of workers new to the sheet.
-export function mergeRows(baseline = [], current = []) {
+// Rows for the screen: the server's baseline (one per Active worker of the sheet's project) with the values already typed or saved.
+// A row of a worker no longer in the baseline (moved to another project, no project, or Inactive) is dropped unless it has a day
+// ticked; it is then locked: its days are fixed (see canTick). A day the baseline says is already ticked on another sheet
+// (`taken`) is cleared. info = { worker: { worker_name, id_no } } fills a kept row's name and ID when the saved line has none.
+// added = names of workers new to the sheet.
+export function mergeRows(baseline = [], current = [], info = {}) {
 	const cur = new Map(current.map((r) => [r.employee, r]));
 	const inputs = ["grade", "area_of_work", "rate", "ot_hours", "sha", ...DAYS.map((d) => d.key)];
 	const added = [];
 	const rows = baseline.map((b) => {
 		const c = cur.get(b.employee);
 		cur.delete(b.employee);
-		if (!c) { if (current.length) added.push(b.employee_name || b.employee); return { ...b }; }
-		const row = { ...b };
+		if (!c) { if (current.length) added.push(b.employee_name || b.employee); return { ...b, locked: false }; }
+		const row = { ...b, locked: false };
 		for (const k of inputs) row[k] = c[k] === undefined ? b[k] : c[k];
+		for (const k of Object.keys(b.taken || {})) row[k] = 0;
 		return row;
 	});
-	for (const c of cur.values()) if (daysOf(c) > 0) rows.push({ ...c });
+	for (const c of cur.values()) if (daysOf(c) > 0) rows.push({ ...c, locked: true, employee_name: c.employee_name || (info[c.employee] || {}).worker_name || "", id_no: c.id_no || (info[c.employee] || {}).id_no || "" });
 	rows.sort((a, b) => String(a.employee_name || "").toLowerCase().localeCompare(String(b.employee_name || "").toLowerCase()));
 	return { rows, added };
 }
 
 const labelOf = (r) => r.employee_name || r.employee;
+
+// A day box is closed when the worker is no longer on the sheet's project (the saved days are fixed) or when that day is already
+// ticked for the worker on another sheet of the week (r.taken = { day key: sheet name }).
+export function canTick(r, key) { return !r.locked && !(r.taken && r.taken[key]); }
 
 // Message for one row, or "".
 export function rowError(r) {
@@ -120,8 +128,9 @@ export function sheetBlockers(rows) {
 
 export function validateSheet(form, rows = []) {
 	const e = {};
+	if (!form.project) e.project = "Select the project";
 	if (!form.week_date) e.week_date = "Pick a date in the week";
-	else if (!rows.length) e.week_date = "There are no Active workers to list";
+	else if (form.project && !rows.length) e.week_date = "There are no Active workers on this project";
 	return e;
 }
 
@@ -165,7 +174,7 @@ export function kpiFor(list, today = todayISO()) {
 export function matchesSearch(s, q) {
 	const t = String(q || "").trim().toLowerCase();
 	if (!t) return true;
-	return [s.name, s.status, weekLabel(s.week_start)].some((v) => String(v || "").toLowerCase().includes(t));
+	return [s.name, s.status, s.project_label, weekLabel(s.week_start)].some((v) => String(v || "").toLowerCase().includes(t));
 }
 
 // Which buttons apply. canApprove = the user holds the Director role (api.labour_contract.my_permissions).
@@ -190,7 +199,7 @@ export function amendedNames(list) { return new Set((list || []).map((s) => s.am
 // The document sent to save_doc: the typed values per line; the server rebuilds names, days, OT amount and totals.
 export function toDoc(form, rows, company) {
 	return {
-		doctype: "Labour Attendance Sheet", ...(form.name ? { name: form.name } : {}), company, week_start: form.week_date,
+		doctype: "Labour Attendance Sheet", ...(form.name ? { name: form.name } : {}), company, project: form.project, week_start: form.week_date,
 		lines: rows.map((r) => ({
 			employee: r.employee, grade: r.grade || "C", area_of_work: r.area_of_work || "",
 			...Object.fromEntries(DAYS.map((d) => [d.key, Number(r[d.key]) ? 1 : 0])),
@@ -204,7 +213,7 @@ const fmt = (v) => Math.round(num(v)).toLocaleString("en-US");
 const fmtOt = (v) => (Math.round(num(v) * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 // Printable page laid out like the client's paper "Weekly Wages Payment Sheet" (landscape A4).
-export function printHtml(weekIso, rows) {
+export function printHtml(weekIso, rows, projectName = "") {
 	const dd = dayDates(weekIso), t = totalsOf(rows);
 	const head = "<tr><th rowspan=\"2\">S.NO</th><th rowspan=\"2\">NAMES</th><th rowspan=\"2\">ID NO.</th><th rowspan=\"2\">Grade</th><th rowspan=\"2\">AREA OF WORK</th>"
 		+ dd.map((x) => "<th>" + x + "</th>").join("") + "<th rowspan=\"2\">Days</th><th rowspan=\"2\">Rate</th><th rowspan=\"2\">OT</th><th rowspan=\"2\">OT amount</th><th rowspan=\"2\">SHA</th><th rowspan=\"2\">Total</th><th rowspan=\"2\" class=\"sg\">SIGNATURE</th><th rowspan=\"2\" class=\"sg\">ID NO</th></tr>"
@@ -218,6 +227,6 @@ export function printHtml(weekIso, rows) {
 	const foot = "<tr class=\"tt\"><td colspan=\"12\" class=\"l\"><b>Total (" + t.employees + " workers)</b></td><td><b>" + t.days + "</b></td><td></td><td></td><td><b>" + fmtOt(t.otAmount) + "</b></td><td><b>" + fmt(t.sha) + "</b></td><td><b>" + fmt(t.total) + "</b></td><td></td><td></td></tr>";
 	return "<!doctype html><html><head><meta charset=\"utf-8\"><title>Weekly wages payment sheet " + esc(weekTitleDates(weekIso)) + "</title><style>"
 		+ "@page{size:A4 landscape;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;font-size:11px;margin:0}h1{font-size:13px;text-align:center;text-decoration:underline;margin:0 0 8px}"
-		+ "table{border-collapse:collapse;width:100%}th,td{border:1px solid #000;padding:3px 4px;text-align:center}td.l{text-align:left}th.sg{min-width:70px}tr.tt td{background:#f3f3f3}</style></head><body>"
-		+ "<h1>WEEKLY WAGES PAYMENT SHEET " + esc(weekTitleDates(weekIso)) + "</h1><table>" + head + body + foot + "</table></body></html>";
+		+ "table{border-collapse:collapse;width:100%}th,td{border:1px solid #000;padding:3px 4px;text-align:center}td.l{text-align:left}th.sg{min-width:70px}tr.tt td{background:#f3f3f3}p.pj{margin:0 0 8px;font-weight:bold;text-align:center}</style></head><body>"
+		+ "<h1>WEEKLY WAGES PAYMENT SHEET " + esc(weekTitleDates(weekIso)) + "</h1>" + (projectName ? "<p class=\"pj\">PROJECT: " + esc(projectName) + "</p>" : "") + "<table>" + head + body + foot + "</table></body></html>";
 }

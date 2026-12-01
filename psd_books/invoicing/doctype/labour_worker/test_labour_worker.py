@@ -47,6 +47,7 @@ class FakeWorker(lw.LabourWorker):
 		self.skill = k.get("skill", "Unskilled")
 		self.rate = k.get("rate", 0)
 		self.status = k.get("status", "Active")
+		self.project = k.get("project", "PRJ-0001")
 
 
 def check(w, dup_rows=(), sheets=()):
@@ -110,6 +111,28 @@ class TestValidate(unittest.TestCase):
 		from psd_books.invoicing.doctype.labour_attendance_sheet import labour_attendance_sheet as las
 		self.assertEqual(lw.GRADE_OF_SKILL, las.GRADE_OF_SKILL)
 		self.assertEqual(lw.GRADE_OF_SKILL, {"Skilled": "SK", "Unskilled": "C"})
+
+
+class TestProject(unittest.TestCase):
+	def test_project_is_optional_for_a_new_worker(self):
+		for blank in (None, "", "   "):
+			w = FakeWorker(project=blank)
+			check(w)
+			self.assertIsNone(w.project)
+
+	def test_worker_with_project_passes(self):
+		w = FakeWorker(project=" PRJ-0001 ")
+		check(w)
+		self.assertEqual(w.project, "PRJ-0001")
+
+	def test_project_can_be_changed_or_cleared(self):
+		check(FakeWorker(name="WRK-00001", project="PRJ-0002"))
+		w = FakeWorker(name="WRK-00001", project="")
+		check(w)
+		self.assertIsNone(w.project)
+
+	def test_project_check_is_gone(self):
+		self.assertFalse(hasattr(lw, "check_project"))
 
 
 class TestDelete(unittest.TestCase):

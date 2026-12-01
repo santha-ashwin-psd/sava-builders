@@ -34,20 +34,21 @@
   <div class="inv-table-wrap">
     <table class="inv-table">
       <thead>
-        <tr><th class="vt-th">Sheet</th><th class="vt-th">Week (Saturday to Friday)</th><th class="vt-th vt-th-r">Total Wages (KES)</th><th class="vt-th">Status</th></tr>
+        <tr><th class="vt-th">Sheet</th><th class="vt-th">Project</th><th class="vt-th">Week (Saturday to Friday)</th><th class="vt-th vt-th-r">Total Wages (KES)</th><th class="vt-th">Status</th></tr>
       </thead>
       <tbody>
         <template v-if="loading">
-          <tr v-for="n in 6" :key="n" class="vt-row-shimmer"><td colspan="4"><div class="shimmer" style="height:12px;border-radius:3px;width:65%"></div></td></tr>
+          <tr v-for="n in 6" :key="n" class="vt-row-shimmer"><td colspan="5"><div class="shimmer" style="height:12px;border-radius:3px;width:65%"></div></td></tr>
         </template>
         <tr v-else-if="!filtered.length">
-          <td colspan="4" class="vt-empty">
+          <td colspan="5" class="vt-empty">
             <div class="vt-empty-title">{{ search || activeFilter!=='all' ? 'No results found' : 'No wages sheets yet' }}</div>
             <div class="vt-empty-sub">{{ search || activeFilter!=='all' ? 'Try adjusting your search or filter' : 'Create the first weekly wages sheet' }}</div>
           </td>
         </tr>
         <tr v-else v-for="s in filtered" :key="s.name" class="inv-row" @click="openEdit(s)">
           <td class="vt-td vt-td-mono">{{ s.name }}</td>
+          <td class="vt-td">{{ s.project_label || '—' }}</td>
           <td class="vt-td vt-td-secondary">{{ weekLabel(s.week_start) }}</td>
           <td class="vt-td vt-td-r">{{ fmtKES(s.total_amount) }}</td>
           <td class="vt-td"><span class="vt-badge" :class="'vt-badge-'+badgeClass(s.status)"><span class="vt-badge-dot"></span>{{ s.status }}</span></td>
@@ -56,7 +57,7 @@
     </table>
     <div class="vt-footer" v-if="!loading && list.length">Showing <strong>{{ filtered.length }}</strong> of <strong>{{ list.length }}</strong> sheets</div>
   </div>
-  <p style="margin:10px 4px;font-size:12px;color:#6b7280">One sheet per week for all Active workers, Saturday to Friday. A Director approves each sheet; once sent for approval it is locked, and a submitted sheet is final. A Director can cancel a sent back, approved or submitted sheet; a cancelled sheet can be amended into a new draft, or deleted if it was not amended.</p>
+  <p style="margin:10px 4px;font-size:12px;color:#6b7280">One sheet per week per project, for the Active workers of that project, Saturday to Friday. A Director approves each sheet; once sent for approval it is locked, and a submitted sheet is final. A Director can cancel a sent back, approved or submitted sheet; a cancelled sheet can be amended into a new draft, or deleted if it was not amended.</p>
 
   <Teleport to="body">
     <div class="inv-drawer-panel at-drawer" :class="{open:showDrawer}">
@@ -72,8 +73,8 @@
 
       <div class="inv-dbody">
         <div v-if="existingSheet" class="ct-errbox">
-          <div class="ct-errbox-title"><span v-html="icon('alert',15)"></span>There is already a sheet for this week</div>
-          <ul><li>Sheet {{ existingSheet }} covers this week. Open it from the list instead.</li></ul>
+          <div class="ct-errbox-title"><span v-html="icon('alert',15)"></span>There is already a sheet for this project and week</div>
+          <ul><li>Sheet {{ existingSheet }} covers this project for this week. Open it from the list instead.</li></ul>
         </div>
         <div v-if="addedMsg" class="ct-note">{{ addedMsg }}</div>
         <div v-if="form.status===SENT_BACK && form.rejection_reason" class="ct-note ct-note-bad">Sent back: {{ form.rejection_reason }}</div>
@@ -95,7 +96,15 @@
             </span>
           </div>
           <div class="add-card-body" :class="{collapsed:atCollapsed.week}">
-            <div class="inv-fg inv-fg3">
+            <div class="inv-fg inv-fg3 at-week-grid">
+              <div>
+                <label class="inv-lbl" for="at-project">Project <span class="inv-req">*</span></label>
+                <select id="at-project" v-model="form.project" class="inv-fi" :style="errStyle('project')" :disabled="!ac.canEdit || projectLocked" @change="delete formErrors.project; refreshRows(form.name ? undefined : [])">
+                  <option value="" disabled>Select project</option>
+                  <option v-for="p in projectChoices" :key="p.value" :value="p.value">{{ p.label }}</option>
+                </select>
+                <div v-if="formErrors.project" class="ct-err">{{ formErrors.project }}</div>
+              </div>
               <div>
                 <label class="inv-lbl">Pick any date in the week <span class="inv-req">*</span></label>
                 <input type="date" v-model="form.week_date" class="inv-fi" :style="errStyle('week_date')" :disabled="!ac.canEdit || !!form.name" @change="delete formErrors.week_date; refreshRows([])"/>
@@ -140,11 +149,11 @@
                 </thead>
                 <tbody>
                   <tr v-if="rowsLoading"><td colspan="19" class="vt-empty"><div class="vt-empty-sub">Loading workers…</div></td></tr>
-                  <tr v-else-if="!rows.length"><td colspan="19" class="vt-empty"><div class="vt-empty-sub">There are no Active workers to list</div></td></tr>
+                  <tr v-else-if="!rows.length"><td colspan="19" class="vt-empty"><div class="vt-empty-sub">{{ form.project ? 'There are no Active workers on this project' : 'Select a project to list its workers' }}</div></td></tr>
                   <tr v-else v-for="(r, i) in rows" :key="r.employee">
                     <td class="vt-td">{{ i + 1 }}</td>
                     <td class="vt-td vt-td-mono">{{ r.id_no || '—' }}</td>
-                    <td class="vt-td">{{ r.employee_name }}</td>
+                    <td class="vt-td">{{ r.employee_name }}<div v-if="r.locked" class="ct-dd" style="color:#b45309">Not on this project: its days are fixed</div></td>
                     <td class="vt-td">
                       <select v-model="r.grade" class="inv-fi" style="width:64px" :disabled="!ac.canEdit" :aria-label="'Grade, ' + r.employee_name">
                         <option v-for="g in GRADES" :key="g" :value="g">{{ gradeLabel(g) }}</option>
@@ -152,7 +161,7 @@
                     </td>
                     <td class="vt-td"><input v-model="r.area_of_work" class="inv-fi" style="width:120px" :disabled="!ac.canEdit" :aria-label="'Area of work, ' + r.employee_name"/></td>
                     <td v-for="d in DAYS" :key="d.key" class="vt-td" style="text-align:center">
-                      <input type="checkbox" :checked="!!Number(r[d.key])" :disabled="!ac.canEdit" :aria-label="'Present ' + d.label + ', ' + r.employee_name" @change="r[d.key] = $event.target.checked ? 1 : 0"/>
+                      <input type="checkbox" :checked="!!Number(r[d.key])" :disabled="!ac.canEdit || !canTick(r, d.key)" :title="dayTitle(r, d.key)" :aria-label="'Present ' + d.label + ', ' + r.employee_name" @change="r[d.key] = $event.target.checked ? 1 : 0"/>
                     </td>
                     <td class="vt-td vt-td-r">{{ figures(r).days }}</td>
                     <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="r.rate" @input="onNumInput($event, r, 'rate')" class="inv-fi" style="width:80px;text-align:right" :disabled="!ac.canEdit" :aria-label="'Rate per day, ' + r.employee_name"/></td>
@@ -166,7 +175,7 @@
             </div>
             <div class="at-foot">
               <div class="ct-info"><span v-html="icon('info',14)"></span>Total = days x rate + OT amount - SHA, rounded to the shilling. OT amount = OT hours x rate / 8. A worker with no days and no OT is paid nothing.</div>
-              <div v-if="rows.length" class="at-totals">Week: {{ totals.employees }} workers paid, {{ totals.days }} worker-days, wages KES {{ fmtKES(totals.total) }}</div>
+              <div v-if="rows.length" class="at-totals">{{ projectName ? projectName + ' · ' : '' }}Week: {{ totals.employees }} workers paid, {{ totals.days }} worker-days, wages KES {{ fmtKES(totals.total) }}</div>
             </div>
           </div>
         </div>
@@ -219,7 +228,7 @@ import { todayISO } from "../utils/labourContractor.js";
 import { statusClass, fmtKES } from "../utils/labourContract.js";
 import {
   PENDING, APPROVED, SUBMITTED, SENT_BACK, CANCELLED, DAYS, GRADES, gradeLabel, weekLabel, dayDates, figures, totalsOf, mergeRows, rowError,
-  sheetBlockers, validateSheet, matchesFilter, countsFor, kpiFor, matchesSearch, actionState, canDelete, amendedNames, toDoc, printHtml, cleanNumber,
+  sheetBlockers, validateSheet, canTick, matchesFilter, countsFor, kpiFor, matchesSearch, actionState, canDelete, amendedNames, toDoc, printHtml, cleanNumber,
 } from "../utils/labourAttendance.js";
 
 const { toast } = useToast();
@@ -233,6 +242,7 @@ const FILTERS = [{ k: "all", l: "All" }, { k: "draft", l: "Draft" }, { k: "pendi
 const PILL_CLASS = { draft: "pill-draft", pending: "pill-unpaid", approved: "pill-paid", submitted: "pill-submitted", cancelled: "pill-cancelled" };
 
 const list = ref([]);
+const projects = ref([]);
 const canApprove = ref(false);
 const loading = ref(true);
 const search = ref("");
@@ -264,7 +274,7 @@ function onNumInput(e, r, key) {   // Rate, OT hours, SHA: digits and one decima
   e.target.value = c;
   r[key] = c;
 }
-const blank = () => ({ name: "", status: "Draft", week_date: todayISO(), raised_by: "", approved_by: "", approved_on: "", submitted_by: "", submitted_on: "", rejection_reason: "", cancelled_by: "", cancelled_on: "", cancel_reason: "", amends_sheet: "" });
+const blank = () => ({ name: "", status: "Draft", project: "", project_saved: "", week_date: todayISO(), raised_by: "", approved_by: "", approved_on: "", submitted_by: "", submitted_on: "", rejection_reason: "", cancelled_by: "", cancelled_on: "", cancel_reason: "", amends_sheet: "" });
 function resetForm(src) {
   Object.keys(formErrors).forEach((k) => delete formErrors[k]);
   Object.keys(form).forEach((k) => delete form[k]);
@@ -274,6 +284,11 @@ function resetForm(src) {
 
 const counts = computed(() => countsFor(list.value));
 const kpi = computed(() => kpiFor(list.value, todayISO()));
+const projectLocked = computed(() => !!form.name && !!form.project_saved);   // a saved sheet keeps its project (an older sheet without one may be given one)
+const projectNames = computed(() => Object.fromEntries(projects.value.map((p) => [p.name, p.project_name || p.name])));
+const projectName = computed(() => projectNames.value[form.project] || form.project || "");
+// Open projects can be picked; the sheet's own project stays listed even if it has since been closed.
+const projectChoices = computed(() => projects.value.filter((p) => p.status !== "Closed" || p.name === form.project).map((p) => ({ value: p.name, label: p.project_name || p.name })));
 const filtered = computed(() => list.value.filter((s) => matchesFilter(s, activeFilter.value) && matchesSearch(s, search.value)));
 const ac = computed(() => actionState(form.status, canApprove.value));
 const amended = computed(() => amendedNames(list.value));
@@ -283,6 +298,7 @@ const badgeClass = (st) => (st === CANCELLED ? "red" : statusClass(st));
 const totals = computed(() => totalsOf(rows.value));
 const blockers = computed(() => sheetBlockers(rows.value));
 const dates = computed(() => dayDates(form.week_date || todayISO()));
+const dayTitle = (r, key) => (r.taken && r.taken[key] ? "Already ticked on sheet " + r.taken[key] : r.locked ? "Not on this project: days are fixed" : "");
 const fmtOt = (v) => (Math.round((Number(v) || 0) * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function errStyle(f) { return formErrors[f] ? "border-color:#dc2626;background:#fff5f5" : ""; }
@@ -290,26 +306,29 @@ function errStyle(f) { return formErrors[f] ? "border-color:#dc2626;background:#
 async function load() {
   loading.value = true;
   try {
-    const [sheets, perm] = await Promise.all([
-      apiList(DT, { fields: ["name", "status", "week_start", "week_end", "total_amount", "raised_by", "amends_sheet", "cancelled_by", "cancelled_on", "cancel_reason"], order: "week_start desc, modified desc", limit: 1000 }),
+    const [sheets, perm, prj] = await Promise.all([
+      apiList(DT, { fields: ["name", "status", "project", "week_start", "week_end", "total_amount", "raised_by", "amends_sheet", "cancelled_by", "cancelled_on", "cancel_reason"], order: "week_start desc, modified desc", limit: 1000 }),
       apiGET("psd_books.api.labour_contract.my_permissions", {}),
+      apiList("Project", { fields: ["name", "project_name", "status"], limit: 1000 }),
     ]);
-    list.value = sheets || [];
+    projects.value = prj || [];
+    list.value = (sheets || []).map((s) => ({ ...s, project_label: s.project ? (projectNames.value[s.project] || s.project) : "" }));
     canApprove.value = !!(perm && perm.can_approve);
   } catch (e) {
     toast("Failed to load wages sheets: " + (e.message || e), "error");
   } finally { loading.value = false; }
 }
 
-// Every Active worker with fresh carried values; keeps the entries already typed or saved.
+// Every Active worker of the chosen project with fresh carried values; keeps the entries already typed or saved.
 async function refreshRows(saved) {
   addedMsg.value = ""; existingSheet.value = "";
-  if (!form.week_date) { rows.value = []; return; }
+  // No project yet (only an older saved sheet): show its saved lines as they are until the project is chosen.
+  if (!form.week_date || !form.project) { rows.value = Array.isArray(saved) ? saved.map((l) => ({ ...l })) : []; return; }
   rowsLoading.value = true;
   try {
-    const p = await apiGET(API + "preview", { week_date: form.week_date, name: form.name || null });
+    const p = await apiGET(API + "preview", { week_date: form.week_date, project: form.project, name: form.name || null });
     existingSheet.value = p.existing_sheet || "";
-    const m = mergeRows(p.rows || [], saved === undefined ? rows.value : saved);
+    const m = mergeRows(p.rows || [], saved === undefined ? rows.value : saved, p.workers || {});
     rows.value = m.rows;
     if (m.added.length) addedMsg.value = "New workers added to this sheet: " + m.added.join(", ") + ".";
   } catch (e) {
@@ -320,7 +339,7 @@ async function refreshRows(saved) {
 
 function openAdd() { resetForm(); showDrawer.value = true; refreshRows([]); }
 async function openEdit(s) {
-  resetForm({ ...s, week_date: s.week_start });
+  resetForm({ ...s, project: s.project || "", project_saved: s.project || "", week_date: s.week_start });
   showDrawer.value = true;
   try {
     const doc = await apiGet(DT, s.name);
@@ -344,6 +363,7 @@ async function saveDraft(quiet) {
     const name = (res && res.name) || form.name;
     if (!quiet) toast(form.name ? "Sheet updated" : "Sheet saved");
     form.name = name;
+    form.project_saved = form.project;
     await load();
     return name;
   } catch (e) {
@@ -420,7 +440,7 @@ async function doDelete() {
 function printSheet() {
   const w = window.open("", "_blank");
   if (!w) { toast("Allow pop-ups to print the sheet", "error"); return; }
-  w.document.write(printHtml(form.week_date, rows.value));
+  w.document.write(printHtml(form.week_date, rows.value, projectName.value));
   w.document.close();
   w.focus();
   w.print();
@@ -430,6 +450,10 @@ onMounted(load);
 </script>
 
 <style scoped>
+.at-week-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; }
+.at-week-grid .at-period { align-self: end; }
+@media (max-width: 1000px) { .at-week-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .at-week-grid { grid-template-columns: minmax(0, 1fr); } }
 .ct-kpi-sub { display: block !important; color: #6b7280; font-weight: 500; }
 .nim-req, .inv-req { color: #dc2626; }
 .ct-err { margin-top: 4px; font-size: 12px; color: #dc2626; }

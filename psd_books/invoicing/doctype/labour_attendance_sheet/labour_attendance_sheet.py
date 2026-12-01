@@ -1,8 +1,13 @@
 """Labour Attendance Sheet (Sava Phase 2, Labour Contract > Attendance). Follows the client's paper "Weekly Wages Payment Sheet".
 
-One sheet per week for the whole company. The week runs Saturday to Friday (any date can be given; it is moved to the Saturday).
-- Lines: every Active Labour Worker (Labour Contract > Workers). A new worker added mid-week joins a Draft / Sent back sheet the
-  next time it is opened or saved. The line field `employee` links to the Labour Worker. The grade starts from the worker's
+One sheet per week per project. The week runs Saturday to Friday (any date can be given; it is moved to the Saturday).
+- Project: required on every sheet and fixed once saved (a sheet saved before this field existed may be given its project once, while it is
+  still editable). Only one non-cancelled sheet per week per project.
+- Lines: every Active Labour Worker (Labour Contract > Workers) whose Project is the sheet's project. A worker with no project is on no
+  sheet. A new worker added mid-week joins a Draft / Sent back sheet the next time it is opened or saved.
+- A worker moved to another project keeps the days already ticked on the old project's sheet; those days are fixed (can't be ticked or
+  removed there) and the worker is listed on the new project's sheet. A day already ticked for the worker on another sheet of the
+  same week can't be ticked again (the screen greys it out; the server blocks it too). The line field `employee` links to the Labour Worker. The grade starts from the worker's
   Skilled (SK) / Unskilled (C); area of work and SHA are carried from the worker's line on the latest earlier sheet; the rate comes from the worker's Rate per Day (the earlier sheet's rate when the worker has none).
   The user can edit them. Day ticks and OT hours are never copied. With no earlier line: rate 0, SHA 125.
 - Per line: Days = ticks; OT amount = OT hours x rate / 8 (2 decimals); Total = days x rate + OT amount - SHA, rounded to the
@@ -36,6 +41,7 @@ CARRY_KEYS = ("area_of_work", "rate", "sha")   # OT hours are never carried from
 LINE_KEYS = ("employee", "employee_name", "id_no") + INPUT_KEYS
 DEFAULT_GRADE, DEFAULT_SHA = "C", 125
 GRADE_OF_SKILL = {"Skilled": "SK", "Unskilled": "C"}   # Labour Worker.skill -> stored grade
+DAY_LABEL = {"d_sat": "Sat", "d_sun": "Sun", "d_mon": "Mon", "d_tue": "Tue", "d_wed": "Wed", "d_thu": "Thu", "d_fri": "Fri"}
 
 
 # ---- pure helpers (no database) ----
@@ -90,6 +96,57 @@ def blockers(lines):
 		elif figures(ln)["total"] < 0:
 			out.append(_("The total for {0} is below zero: SHA is more than the wage.").format(_label(ln)))
 	return out + line_errors(lines)
+
+
+def check_project(project, is_new, saved_project):
+	"""The sheet needs a project. A saved sheet keeps its project; an older sheet saved without one may be given one.
+	Returns the project without surrounding spaces."""
+	project = (project or "").strip()
+	if not project:
+		frappe.throw(_("Project is required"))
+	if not is_new and saved_project and project != saved_project:
+		frappe.throw(_("The project of a saved wages sheet can't be changed."))
+	return project
+
+
+def new_ticks_blocked(lines, saved_days, eligible):
+	"""Messages for lines of workers who are not on this sheet's project (or no longer Active) whose ticked days differ from
+	the saved sheet: those days are fixed. lines: dicts; saved_days: {worker: set of day keys saved}; eligible: workers listed for the project."""
+	out = []
+	for ln in lines:
+		w = ln.get("employee")
+		if w in eligible:
+			continue
+		if {k for k in DAYS if flt(ln.get(k))} != set(saved_days.get(w, ())):
+			out.append(_("{0} is not on this sheet's project, so the days ticked here can't be changed.").format(_label(ln)))
+	return out
+
+
+def day_clashes(lines, others):
+	"""Messages for a worker day ticked here and also on another sheet of the same week.
+	others: rows of the other sheets: {"parent", "employee", d_sat .. d_fri}."""
+	out = []
+	for ln in lines:
+		for o in others:
+			if o.get("employee") != ln.get("employee"):
+				continue
+			days = [DAY_LABEL[k] for k in DAYS if flt(ln.get(k)) and flt(o.get(k))]
+			if days:
+				out.append(_("{0} is already ticked on sheet {1} for {2}.").format(_label(ln), o.get("parent"), ", ".join(days)))
+	return out
+
+
+def fill_names(rows, info):
+	"""Give lines with no worker name / ID No. the ones from the worker master. info: {worker: {worker_name, id_no}}."""
+	for r in rows:
+		w = info.get(r.get("employee"))
+		if not w:
+			continue
+		if not r.get("employee_name"):
+			r["employee_name"] = w.get("worker_name")
+		if not r.get("id_no"):
+			r["id_no"] = w.get("id_no") or ""
+	return rows
 
 
 def merge_lines(saved, baseline):
@@ -195,8 +252,8 @@ def check_amend(doc, existing_amendment=None):
 
 
 def amended_values(doc):
-	"""Values of the new Draft that amends a Cancelled sheet: same week and company, every line copied."""
-	return {"doctype": DOCTYPE, "company": doc.get("company"), "week_start": doc.week_start, "amends_sheet": doc.name, "lines": line_dicts(doc)}
+	"""Values of the new Draft that amends a Cancelled sheet: same week, project and company, every line copied."""
+	return {"doctype": DOCTYPE, "company": doc.get("company"), "project": doc.get("project"), "week_start": doc.week_start, "amends_sheet": doc.name, "lines": line_dicts(doc)}
 
 
 def can_delete(status, raised_by, amendment=None):
@@ -207,31 +264,32 @@ def can_delete(status, raised_by, amendment=None):
 
 
 # ---- database helpers ----
-def active_workers(company):
-	kw = {"filters": {"status": "Active"}, "fields": ["name", "worker_name", "id_no", "skill", "rate"], "order_by": "worker_name asc", "limit_page_length": 0}
+def active_workers(company, project):
+	"""Active workers of one project. A worker with no project is on no sheet."""
+	kw = {"filters": {"status": "Active", "project": project}, "fields": ["name", "worker_name", "id_no", "skill", "rate"], "order_by": "worker_name asc", "limit_page_length": 0}
 	if company:
 		kw["or_filters"] = [["company", "=", company], ["company", "is", "not set"]]
 	return frappe.get_all("Labour Worker", **kw)
 
 
 def previous_values(week_start, company):
-	"""{worker: carried values} from the latest sheet of an earlier week."""
-	filters = {"week_start": ["<", week_start], "status": ["!=", CANCELLED]}
-	if company:
-		filters["company"] = company
-	prev = frappe.get_all(DOCTYPE, filters=filters, order_by="week_start desc", limit_page_length=1, pluck="name")
-	if not prev:
-		return {}
+	"""{worker: carried values} from the latest earlier week that has a sheet (any project; Cancelled sheets ignored)."""
+	co = " and s2.company = %(co)s" if company else ""
+	co_main = " and s.company = %(co)s" if company else ""
 	rows = frappe.db.sql(
-		"select employee, grade, area_of_work, rate, sha from `tabLabour Attendance Line` where parent = %s", prev[0], as_dict=True)
+		"select l.employee, l.grade, l.area_of_work, l.rate, l.sha from `tabLabour Attendance Line` l"
+		" join `tabLabour Attendance Sheet` s on s.name = l.parent where s.status != 'Cancelled'" + co_main
+		+ " and s.week_start = (select max(s2.week_start) from `tabLabour Attendance Sheet` s2"
+		" where s2.week_start < %(ws)s and s2.status != 'Cancelled'" + co + ")",
+		{"ws": week_start, "co": company}, as_dict=True)
 	return {r["employee"]: r for r in rows}
 
 
-def baseline_rows(week_start, company):
-	"""One row per Active worker with no days ticked; grade from the worker's Skilled / Unskilled, area and SHA carried from the earlier sheet; rate from the worker's Rate per Day (the earlier sheet's rate when the worker has none). OT hours start at 0 (never carried)."""
+def baseline_rows(week_start, company, project):
+	"""One row per Active worker of the project with no days ticked; grade from the worker's Skilled / Unskilled, area and SHA carried from the earlier sheet; rate from the worker's Rate per Day (the earlier sheet's rate when the worker has none). OT hours start at 0 (never carried)."""
 	prev = previous_values(week_start, company)
 	rows = []
-	for e in active_workers(company):
+	for e in active_workers(company, project):
 		p = prev.get(e["name"])
 		row = {"employee": e["name"], "employee_name": e.get("worker_name"), "id_no": e.get("id_no") or "",
 			"grade": GRADE_OF_SKILL.get(e.get("skill")) or DEFAULT_GRADE, "area_of_work": (p and p.get("area_of_work")) or "",
@@ -251,9 +309,60 @@ def line_dicts(doc):
 	return [{k: ln.get(k) for k in LINE_KEYS} for ln in doc.get("lines") or []]
 
 
-def sync_lines(doc):
-	"""Rebuild the lines from the Active workers, keeping what is already entered, and recompute every line."""
-	merged = merge_lines(line_dicts(doc), baseline_rows(doc.week_start, doc.get("company")))
+def worker_info(employees):
+	"""{worker: {name, worker_name, id_no}} from the Labour Worker master."""
+	employees = [e for e in set(employees) if e]
+	if not employees:
+		return {}
+	return {w["name"]: w for w in frappe.get_all("Labour Worker", filters={"name": ["in", employees]}, fields=["name", "worker_name", "id_no"], limit_page_length=0)}
+
+
+def saved_days(sheet):
+	"""{worker: set of day keys ticked} on a saved sheet (empty for a sheet that is not saved)."""
+	if not sheet:
+		return {}
+	rows = frappe.db.sql("select employee, " + ", ".join(DAYS) + " from `tabLabour Attendance Line` where parent = %s", sheet, as_dict=True)
+	return {r["employee"]: {k for k in DAYS if flt(r.get(k))} for r in rows}
+
+
+def taken_days(week_start, sheet, employees):
+	"""{worker: {day key: other sheet}} for days already ticked on another non-cancelled sheet of the same week."""
+	if not employees:
+		return {}
+	rows = frappe.db.sql(
+		"select l.parent, l.employee, " + ", ".join("l." + k for k in DAYS) + " from `tabLabour Attendance Line` l"
+		" join `tabLabour Attendance Sheet` s on s.name = l.parent where s.week_start = %s and s.status != %s and s.name != %s"
+		" and l.employee in %s order by s.name", (saturday_of(week_start), CANCELLED, sheet or "", tuple(employees)), as_dict=True)
+	out = {}
+	for r in rows:
+		for k in DAYS:
+			if flt(r.get(k)):
+				out.setdefault(r["employee"], {}).setdefault(k, r["parent"])
+	return out
+
+
+def clash_problems(doc):
+	"""Days of this sheet that are also ticked on another non-cancelled sheet of the same week."""
+	ws = saturday_of(doc.week_start)
+	lines = [ln for ln in line_dicts(doc) if days_of(ln) > 0]
+	if not lines:
+		return []
+	others = frappe.db.sql(
+		"select l.parent, l.employee, " + ", ".join("l." + k for k in DAYS) + " from `tabLabour Attendance Line` l"
+		" join `tabLabour Attendance Sheet` s on s.name = l.parent where s.week_start = %s and s.status != %s and s.name != %s"
+		" and l.employee in %s", (ws, CANCELLED, doc.name or "", tuple({ln["employee"] for ln in lines})), as_dict=True)
+	return day_clashes(lines, others)
+
+
+def sync_lines(doc, baseline=None):
+	"""Rebuild the lines from the Active workers of the sheet's project, keeping what is already entered, and recompute every line."""
+	if baseline is None:
+		baseline = baseline_rows(doc.week_start, doc.get("company"), doc.get("project"))
+	merged = merge_lines(line_dicts(doc), baseline)
+	missing = [r["employee"] for r in merged if not r.get("employee_name")]
+	if missing:   # a kept line of a worker who left the project's list has no name stored yet
+		fill_names(merged, worker_info(missing))
+		merged.sort(key=lambda r: (r.get("employee_name") or "").lower())
 	doc.set("lines", [])
 	total = 0
 	for r in merged:
@@ -266,7 +375,7 @@ def sync_lines(doc):
 def current_blockers(doc):
 	"""Blockers from fresh lines (workers refreshed; entries kept)."""
 	sync_lines(doc)
-	return blockers(line_dicts(doc))
+	return blockers(line_dicts(doc)) + clash_problems(doc)
 
 
 class LabourAttendanceSheet(Document):
@@ -290,14 +399,21 @@ class LabourAttendanceSheet(Document):
 			frappe.throw(_("Pick a date in the week"))
 		ws = saturday_of(self.week_start)
 		self.week_start, self.week_end = ws, friday_of(ws)
-		filters = {"week_start": ws, "name": ["!=", self.name or ""], "status": ["!=", CANCELLED]}
+		saved_project = None if self.is_new() else frappe.db.get_value(DOCTYPE, self.name, "project")
+		self.project = check_project(self.get("project"), self.is_new(), saved_project)
+		filters = {"week_start": ws, "project": self.project, "name": ["!=", self.name or ""], "status": ["!=", CANCELLED]}
 		if self.get("company"):
 			filters["company"] = self.company
 		dup = frappe.get_all(DOCTYPE, filters=filters, pluck="name")
 		if dup:
-			frappe.throw(_("There is already a sheet {0} for the week starting {1}.").format(dup[0], ws))
-		sync_lines(self)
-		errs = line_errors(line_dicts(self))
+			frappe.throw(_("There is already a sheet {0} for this project for the week starting {1}.").format(dup[0], ws))
+		baseline = baseline_rows(ws, self.get("company"), self.project)
+		before_sheet = self.name if not self.is_new() else self.get("amends_sheet")
+		blocked = new_ticks_blocked(line_dicts(self), saved_days(before_sheet), {b["employee"] for b in baseline})
+		if blocked:
+			frappe.throw("<br>".join(blocked))
+		sync_lines(self, baseline)
+		errs = line_errors(line_dicts(self)) + clash_problems(self)
 		if errs:
 			frappe.throw("<br>".join(errs))
 

@@ -1,7 +1,8 @@
 """Labour Contractor master (Sava Phase 2, Labour Contract > Contractors).
 
-A person or company that does sub-contracted labour work. KRA PIN, ID/registration no. and the
-tax certificate expiry are required. A contractor with an expired certificate is only flagged
+A person or company that does sub-contracted labour work. A Registered contractor needs a KRA PIN,
+ID/registration no. and tax certificate expiry. An Unregistered contractor (no KRA PIN) needs only a name;
+everything else is optional (a KRA PIN, if entered, is still checked). A contractor with an expired certificate is only flagged
 here; blocking new contracts and bills for them belongs to the Contract and Weekly Bill steps.
 A contractor can't be deleted while any of their contracts is not Closed, or a contract has not been paid in full
 (deactivating stays allowed).
@@ -16,6 +17,9 @@ from frappe.utils import flt
 # KRA PIN = one letter (A company, P individual) + 9 digits + one letter, e.g. A123456789Z
 # (same rule as Supplier).
 _KRA_PIN_RE = re.compile(r"^[AP][0-9]{9}[A-Z]$")
+
+
+REGISTRATION_STATUSES = ("Registered", "Unregistered")
 
 
 def delete_blockers(contracts, paid):
@@ -48,13 +52,18 @@ class LabourContractor(Document):
         self.phone = (self.phone or "").strip()
         self.bank_details = (self.bank_details or "").strip()
         self.nca_reg_no = (self.nca_reg_no or "").strip()
+        # Old records (saved before this field existed) are Registered.
+        self.registration_status = self.registration_status or "Registered"
+        if self.registration_status not in REGISTRATION_STATUSES:
+            frappe.throw(_("Registration Status must be Registered or Unregistered"))
         if not self.contractor_name:
             frappe.throw(_("Contractor Name is required"))
-        if not self.id_no:
+        registered = self.registration_status == "Registered"
+        if registered and not self.id_no:
             frappe.throw(_("ID or Registration No. is required"))
-        if not self.tax_cert_expiry:
+        if registered and not self.tax_cert_expiry:
             frappe.throw(_("Tax Certificate Expiry is required"))
-        self._validate_kra_pin()
+        self._validate_kra_pin(registered)
 
     def on_trash(self):
         contracts = frappe.get_all(
@@ -71,11 +80,13 @@ class LabourContractor(Document):
         if problems:
             frappe.throw("<br>".join([_("{0} can't be deleted.").format(self.name)] + problems))
 
-    def _validate_kra_pin(self):
+    def _validate_kra_pin(self, registered=True):
         pin = (self.kra_pin or "").strip().upper()
         self.kra_pin = pin
         if not pin:
-            frappe.throw(_("KRA PIN is required"))
+            if registered:
+                frappe.throw(_("KRA PIN is required"))
+            return  # Unregistered: KRA PIN is optional
         if not _KRA_PIN_RE.match(pin):
             frappe.throw(_("Invalid KRA PIN: {0}. Expected format: A123456789Z").format(pin))
         dup = frappe.db.get_value(

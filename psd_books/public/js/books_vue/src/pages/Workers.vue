@@ -37,6 +37,7 @@
         <thead><tr>
           <th class="sortable" @click="sortBy('id_no')">ID No. <span class="em-sort" v-html="sortArrow('id_no')"></span></th>
           <th class="sortable" @click="sortBy('worker_name')">Name <span class="em-sort" v-html="sortArrow('worker_name')"></span></th>
+          <th class="sortable" @click="sortBy('project_label')">Project <span class="em-sort" v-html="sortArrow('project_label')"></span></th>
           <th class="sortable" @click="sortBy('skill')">SK / USK <span class="em-sort" v-html="sortArrow('skill')"></span></th>
           <th class="sortable" @click="sortBy('rate')">Rate/Day (KES) <span class="em-sort" v-html="sortArrow('rate')"></span></th>
           <th class="sortable" @click="sortBy('status')">Status <span class="em-sort" v-html="sortArrow('status')"></span></th>
@@ -44,9 +45,9 @@
         </tr></thead>
         <tbody>
           <template v-if="loading">
-            <tr v-for="n in 5" :key="n" class="em-skel"><td colspan="6"><div class="shimmer"></div></td></tr>
+            <tr v-for="n in 5" :key="n" class="em-skel"><td colspan="7"><div class="shimmer"></div></td></tr>
           </template>
-          <tr v-else-if="!sorted.length"><td colspan="6" class="em-empty">
+          <tr v-else-if="!sorted.length"><td colspan="7" class="em-empty">
             <template v-if="search || filterTab !== 'all'">
               <p class="em-empty-title">No workers match your filters</p>
               <p class="em-empty-sub">Try a different search or switch the status filter.</p>
@@ -62,6 +63,7 @@
           <tr v-else v-for="row in paged" :key="row.name" class="em-row">
             <td @click="openEdit(row)" data-label="ID No."><span class="em-id">{{ row.id_no || '—' }}</span></td>
             <td @click="openEdit(row)" data-label="Name" class="em-name">{{ row.worker_name }}</td>
+            <td @click="openEdit(row)" data-label="Project">{{ row.project_label || '—' }}</td>
             <td @click="openEdit(row)" data-label="SK / USK">{{ skillLabel(row.skill) || '—' }}</td>
             <td @click="openEdit(row)" data-label="Rate/Day (KES)">{{ fmtRate(row.rate) }}</td>
             <td @click="openEdit(row)" data-label="Status">
@@ -109,6 +111,17 @@
             <input id="wk-f-idno" v-model="form.id_no" maxlength="140" placeholder="ID number" />
           </div>
           <div class="em-hint">Optional. If given, it can belong to one worker only.</div>
+        </div>
+
+        <div class="em-group">
+          <label for="wk-f-project">Project</label>
+          <div class="em-field em-field-select" :class="{ open: ddOpen === 'project' }">
+            <span class="em-field-ico" v-html="icon('folder',16)"></span>
+            <button id="wk-f-project" type="button" class="em-trigger"
+              aria-haspopup="listbox" :aria-expanded="ddOpen === 'project'"
+              @click="openDD('project', $event)" @keydown="ddKey('project', $event)">{{ labelFor('project') }}</button>
+          </div>
+          <div class="em-hint">Optional. A worker with no project is not listed on any weekly wages sheet.</div>
         </div>
 
         <div class="em-group">
@@ -183,6 +196,7 @@ const { toast } = useToast();
 const { confirm } = useConfirm();
 
 const list = ref([]);
+const projects = ref([]);
 const loading = ref(false);
 const search = ref("");
 const filterTab = ref("all");
@@ -202,7 +216,7 @@ const tabs = [
 ];
 
 function blankForm() {
-  return { worker_name: "", id_no: "", skill: "Unskilled", rate: "", status: "Active" };
+  return { worker_name: "", id_no: "", project: "", skill: "Unskilled", rate: "", status: "Active" };
 }
 
 const counts = computed(() => {
@@ -218,6 +232,7 @@ const filtered = computed(() => {
   if (s) rows = rows.filter(r =>
     (r.id_no || "").toLowerCase().includes(s) ||
     (r.worker_name || "").toLowerCase().includes(s) ||
+    (r.project_label || "").toLowerCase().includes(s) ||
     (r.skill || "").toLowerCase().includes(s) || skillLabel(r.skill).toLowerCase().includes(s));
   return rows;
 });
@@ -246,12 +261,18 @@ async function load() {
   loading.value = true;
   try {
     const company = await resolveCompany();
-    list.value = await apiList(DT, {
-      fields: ["name", "worker_name", "id_no", "skill", "rate", "status", "company"],
-      filters: company ? [["company", "=", company]] : [],
-      order: "worker_name asc",
-      limit: 1000,
-    }) || [];
+    const [rows, pr] = await Promise.all([
+      apiList(DT, {
+        fields: ["name", "worker_name", "id_no", "project", "skill", "rate", "status", "company"],
+        filters: company ? [["company", "=", company]] : [],
+        order: "worker_name asc",
+        limit: 1000,
+      }),
+      apiList("Project", { fields: ["name", "project_name", "status"], limit: 1000 }),
+    ]);
+    projects.value = pr || [];
+    const names = Object.fromEntries(projects.value.map((p) => [p.name, p.project_name || p.name]));
+    list.value = (rows || []).map((r) => ({ ...r, project_label: r.project ? (names[r.project] || r.project) : "" }));
   } catch (e) {
     toast.error("Failed to load workers: " + e.message);
     list.value = [];
@@ -267,19 +288,23 @@ function openNew() {
 }
 function openEdit(row) {
   isEdit.value = true;
-  form.value = { ...blankForm(), ...row, id_no: row.id_no || "", skill: row.skill || "Unskilled", rate: Number(row.rate) > 0 ? String(row.rate) : "", status: row.status || "Active" };
+  form.value = { ...blankForm(), ...row, id_no: row.id_no || "", project: row.project || "", skill: row.skill || "Unskilled", rate: Number(row.rate) > 0 ? String(row.rate) : "", status: row.status || "Active" };
   showForm.value = true;
 }
 function closeForm() { ddOpen.value = null; showForm.value = false; }
 
 // ── Styled dropdowns (Skilled / Unskilled, Status) ──
-const ddOpen = ref(null);      // "skill" | "status" | null
+const ddOpen = ref(null);      // "skill" | "status" | "project" | null
 const ddStyle = ref({});
 const ddIndex = ref(-1);
 
 const ddOptions = computed(() => {
   const k = ddOpen.value;
   if (k === "skill") return [{ value: "Skilled", label: "SK" }, { value: "Unskilled", label: "USK" }];
+  // Only open projects can be picked; the worker's current project stays listed even if it has since been closed.
+  if (k === "project") return [{ value: "", label: "No project" }, ...projects.value
+    .filter((p) => p.status !== "Closed" || p.name === form.value.project)
+    .map((p) => ({ value: p.name, label: p.project_name || p.name }))];
   if (k === "status") return [{ value: "Active", label: "Active", dot: "is-active" }, { value: "Inactive", label: "Inactive", dot: "is-inactive" }];
   return [];
 });
@@ -288,6 +313,7 @@ function labelFor(key) {
   const v = form.value[key];
   if (key === "status") return v || "Active";
   if (key === "skill") return skillLabel(v || "Unskilled");
+  if (key === "project") { const p = projects.value.find((x) => x.name === v); return p ? (p.project_name || p.name) : "No project"; }
   return v || "";
 }
 
@@ -342,6 +368,7 @@ async function save() {
       doctype: DT,
       worker_name: (f.worker_name || "").trim(),
       id_no: (f.id_no || "").trim() || null,
+      project: f.project || null,
       skill: f.skill || "Unskilled",
       rate: Number(f.rate),
       status: f.status || "Active",
@@ -380,8 +407,8 @@ async function removeRow(row) {
 }
 
 function exportCSV() {
-  const headers = ["ID No.", "Name", "SK / USK", "Rate/Day (KES)", "Status"];
-  const rows = filtered.value.map(r => [r.id_no || "", r.worker_name, skillLabel(r.skill), Number(r.rate) > 0 ? r.rate : "", r.status || "Active"]);
+  const headers = ["ID No.", "Name", "Project", "SK / USK", "Rate/Day (KES)", "Status"];
+  const rows = filtered.value.map(r => [r.id_no || "", r.worker_name, r.project_label || "", skillLabel(r.skill), Number(r.rate) > 0 ? r.rate : "", r.status || "Active"]);
   const csv = [headers, ...rows].map(row => row.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   const a = document.createElement("a");

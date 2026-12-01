@@ -213,10 +213,10 @@ class TestWorkflow(unittest.TestCase):
 class TestBaseline(unittest.TestCase):
 	def run_baseline(self, employees, prev_sheet, prev_lines, company="CO"):
 		def get_all(dt, **kw):
-			return employees if dt == "Labour Worker" else prev_sheet
+			return employees
 		with mock.patch.object(frappe, "get_all", side_effect=get_all) as ga, \
 				mock.patch.object(frappe.db, "sql", return_value=prev_lines):
-			rows = las.baseline_rows(datetime.date(2026, 10, 31), company)
+			rows = las.baseline_rows(datetime.date(2026, 10, 31), company, "PRJ-1")
 		return rows, ga
 
 	def test_carries_last_values_and_defaults_for_new_employee(self):
@@ -242,11 +242,88 @@ class TestBaseline(unittest.TestCase):
 		rows, _ga = self.run_baseline([{"name": "E1", "worker_name": "Ann", "id_no": "", "skill": "Unskilled"}], [], [])
 		self.assertEqual((rows[0]["rate"], rows[0]["sha"], rows[0]["grade"]), (0, 125, "C"))
 
-	def test_only_active_workers_and_company_filter_asked_for(self):
+	def test_only_active_workers_of_the_project_and_company_filter_asked_for(self):
 		_rows, ga = self.run_baseline([], [], [])
 		kw = [c for c in ga.call_args_list if c.args[0] == "Labour Worker"][0].kwargs
-		self.assertEqual(kw["filters"], {"status": "Active"})
+		self.assertEqual(kw["filters"], {"status": "Active", "project": "PRJ-1"})
 		self.assertIn(["company", "=", "CO"], kw["or_filters"])
+
+
+class TestProjectRules(unittest.TestCase):
+	def test_project_is_required(self):
+		for blank in (None, "", "  "):
+			with self.assertRaises(Exception):
+				las.check_project(blank, True, None)
+		self.assertEqual(las.check_project(" PRJ-1 ", True, None), "PRJ-1")
+
+	def test_saved_project_can_not_change_but_an_older_sheet_may_get_one(self):
+		self.assertEqual(las.check_project("PRJ-1", False, "PRJ-1"), "PRJ-1")
+		with self.assertRaises(Exception):
+			las.check_project("PRJ-2", False, "PRJ-1")
+		self.assertEqual(las.check_project("PRJ-2", False, None), "PRJ-2")   # sheet saved before projects existed
+		with self.assertRaises(Exception):
+			las.check_project("", False, None)
+
+	def test_days_of_a_worker_off_the_project_are_fixed(self):
+		saved = {"E1": {"d_sat", "d_sun"}}
+		ok = line(days=2, emp="E1")                        # same two days as saved
+		self.assertEqual(las.new_ticks_blocked([ok], saved, set()), [])
+		fewer = line(days=1, emp="E1")                     # a day removed: blocked too
+		self.assertEqual(len(las.new_ticks_blocked([fewer], saved, set())), 1)
+		more = line(days=3, emp="E1", employee_name="Ann")  # a new day
+		self.assertEqual(len(las.new_ticks_blocked([more], saved, set())), 1)
+		self.assertIn("Ann", las.new_ticks_blocked([more], saved, set())[0])
+		self.assertEqual(len(las.new_ticks_blocked([line(days=0, emp="E1")], saved, set())), 1)   # all days removed: blocked
+
+	def test_worker_on_the_project_can_be_ticked_freely(self):
+		self.assertEqual(las.new_ticks_blocked([line(days=7, emp="E1")], {}, {"E1"}), [])
+
+	def test_a_new_sheet_can_not_tick_a_worker_who_is_not_listed(self):
+		self.assertEqual(len(las.new_ticks_blocked([line(days=1, emp="E5")], {}, {"E1"})), 1)
+
+	def test_same_worker_same_day_on_two_sheets_is_blocked(self):
+		other = {"parent": "02", "employee": "E1", "d_sat": 1, "d_sun": 1, "d_mon": 0, "d_tue": 0, "d_wed": 0, "d_thu": 0, "d_fri": 0}
+		msgs = las.day_clashes([line(days=3, emp="E1", employee_name="Ann")], [other])
+		self.assertEqual(len(msgs), 1)
+		self.assertIn("02", msgs[0]); self.assertIn("Sat, Sun", msgs[0])
+
+	def test_different_days_or_workers_do_not_clash(self):
+		other = {"parent": "02", "employee": "E1", "d_sat": 0, "d_sun": 0, "d_mon": 0, "d_tue": 1, "d_wed": 1, "d_thu": 1, "d_fri": 1}
+		self.assertEqual(las.day_clashes([line(days=2, emp="E1")], [other]), [])      # Sat, Sun vs Tue..Fri: a mid-week move
+		self.assertEqual(las.day_clashes([line(days=7, emp="E2")], [other]), [])
+
+	def test_project_is_copied_into_an_amendment(self):
+		d = Doc(status="Cancelled")
+		d.project = "PRJ-1"
+		self.assertEqual(las.amended_values(d)["project"], "PRJ-1")
+
+	def test_taken_days_names_the_other_sheet(self):
+		rows = [{"parent": "05", "employee": "E1", "d_sat": 1, "d_sun": 1, "d_mon": 0, "d_tue": 0, "d_wed": 0, "d_thu": 0, "d_fri": 0},
+			{"parent": "06", "employee": "E1", "d_sat": 1, "d_sun": 0, "d_mon": 0, "d_tue": 1, "d_wed": 0, "d_thu": 0, "d_fri": 0}]
+		with mock.patch.object(frappe.db, "sql", return_value=rows) as q:
+			t = las.taken_days("2026-12-01", "LAS-9", ["E1", "E2"])
+		self.assertEqual(t, {"E1": {"d_sat": "05", "d_sun": "05", "d_tue": "06"}})   # first sheet wins for a shared day
+		self.assertEqual(q.call_args.args[1][0], datetime.date(2026, 11, 28))          # the Saturday of that week
+		self.assertEqual(las.taken_days("2026-12-01", None, []), {})
+
+	def test_fill_names_only_fills_blanks(self):
+		info = {"E1": {"worker_name": "Ann", "id_no": "001"}}
+		rows = las.fill_names([{"employee": "E1", "employee_name": "", "id_no": None}, {"employee": "E1", "employee_name": "Kept", "id_no": "7"}, {"employee": "E2"}], info)
+		self.assertEqual((rows[0]["employee_name"], rows[0]["id_no"]), ("Ann", "001"))
+		self.assertEqual((rows[1]["employee_name"], rows[1]["id_no"]), ("Kept", "7"))
+		self.assertNotIn("employee_name", rows[2])
+
+	def test_worker_info_asks_only_for_named_workers(self):
+		self.assertEqual(las.worker_info([]), {})
+		with mock.patch.object(frappe, "get_all", return_value=[{"name": "E1", "worker_name": "Ann", "id_no": "1"}]) as ga:
+			self.assertEqual(las.worker_info(["E1", "E1", None])["E1"]["worker_name"], "Ann")
+		self.assertEqual(ga.call_args.kwargs["filters"], {"name": ["in", ["E1"]]})
+
+	def test_saved_days_reads_the_ticks(self):
+		rows = [{"employee": "E1", "d_sat": 1, "d_sun": 0, "d_mon": 1, "d_tue": 0, "d_wed": 0, "d_thu": 0, "d_fri": 0}]
+		with mock.patch.object(frappe.db, "sql", return_value=rows):
+			self.assertEqual(las.saved_days("01"), {"E1": {"d_sat", "d_mon"}})
+		self.assertEqual(las.saved_days(None), {})
 
 
 class TestCancelAmend(unittest.TestCase):
@@ -298,9 +375,17 @@ class TestCancelAmend(unittest.TestCase):
 		self.assertFalse(las.can_delete("Cancelled", "u", "LAS-2"))
 
 	def test_cancelled_sheets_ignored_when_carrying_values(self):
-		with mock.patch.object(frappe, "get_all", return_value=[]) as ga:
+		with mock.patch.object(frappe.db, "sql", return_value=[]) as q:
 			las.previous_values(datetime.date(2026, 10, 31), "CO")
-		self.assertEqual(ga.call_args.kwargs["filters"]["status"], ["!=", "Cancelled"])
+		sql = q.call_args.args[0]
+		self.assertEqual(sql.count("status != 'Cancelled'"), 2)   # the sheets and the latest-week lookup both skip Cancelled
+		self.assertIn("s.company = %(co)s", sql)
+
+	def test_carried_values_come_from_every_sheet_of_the_latest_week(self):
+		rows = [{"employee": "E1", "grade": "C", "area_of_work": "A", "rate": 1, "sha": 2}, {"employee": "E2", "grade": "C", "area_of_work": "B", "rate": 3, "sha": 4}]
+		with mock.patch.object(frappe.db, "sql", return_value=rows):
+			prev = las.previous_values(datetime.date(2026, 10, 31), "")
+		self.assertEqual(sorted(prev), ["E1", "E2"])
 
 
 if __name__ == "__main__":

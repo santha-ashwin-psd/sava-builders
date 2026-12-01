@@ -2,7 +2,7 @@
  "doctype": "DocType",
  "module": "Invoicing",
  "creation": "2026-11-23 12:00:00.000000",
- "modified": "2026-11-24 12:30:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "docstatus": 0,
@@ -16,12 +16,20 @@
  "autoname": "LAS-.YYYY.-.####",
  "naming_rule": "Expression (old style)",
  "title_field": "week_start",
- "search_fields": "week_start,status",
+ "search_fields": "project,week_start,status",
  "sort_field": "modified",
  "sort_order": "DESC",
  "track_changes": 1,
  "istable": 0,
  "fields": [
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "in_list_view": 1,
+   "search_index": 1
+  },
   {
    "fieldname": "week_start",
    "fieldtype": "Date",

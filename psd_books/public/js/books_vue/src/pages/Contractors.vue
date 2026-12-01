@@ -72,9 +72,11 @@
           <td class="vt-td vt-td-mono">{{ c.id_no || '—' }}</td>
           <td class="vt-td vt-td-mono">{{ c.kra_pin || '—' }}</td>
           <td class="vt-td">
-            <span class="inv-status-badge" :class="isCertExpired(c.tax_cert_expiry) ? 'vt-badge-red' : 'vt-badge-green'">
+            <span v-if="c.tax_cert_expiry" class="inv-status-badge" :class="isCertExpired(c.tax_cert_expiry) ? 'vt-badge-red' : 'vt-badge-green'">
               <span class="vt-badge-dot"></span>{{ isCertExpired(c.tax_cert_expiry) ? 'Expired ' : 'Valid to ' }}{{ fmtDate(c.tax_cert_expiry) }}
             </span>
+            <span v-else-if="registrationOf(c) === 'Unregistered'" class="vt-badge vt-badge-gray">Unregistered</span>
+            <span v-else>—</span>
           </td>
           <td class="vt-td vt-td-secondary">{{ c.phone || '—' }}</td>
           <td class="vt-td">
@@ -112,6 +114,20 @@
         </div>
 
         <div class="inv-dbody" style="padding:24px;overflow-y:auto;flex:1">
+          <div style="margin-bottom:20px">
+            <label class="inv-lbl" style="margin-bottom:8px;display:block">Registration Status</label>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button v-for="opt in REGISTRATION_STATUSES" :key="opt" type="button"
+                @click="form.registration_status=opt; delete formErrors.id_no; delete formErrors.kra_pin; delete formErrors.tax_cert_expiry"
+                :style="'padding:6px 16px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s;border:1.5px solid '+(form.registration_status===opt?'#0f766e':'#e2e8f0')+';background:'+(form.registration_status===opt?'#f0fdfa':'#fff')+';color:'+(form.registration_status===opt?'#0f766e':'#6b7280')">
+                {{ opt }}
+              </button>
+            </div>
+            <div style="margin-top:8px;font-size:12px;color:#6b7280">
+              {{ isRegistered ? 'Registered: ID, KRA PIN and tax certificate expiry are mandatory.' : 'Unregistered: only the name is required. Everything else is optional.' }}
+            </div>
+          </div>
+
           <div class="inv-sec-lbl" style="margin-top:0">Basic Information</div>
           <div class="inv-fg inv-fg2">
             <div class="inv-field" style="grid-column:span 2">
@@ -126,18 +142,18 @@
               </select>
             </div>
             <div class="inv-field">
-              <label class="inv-lbl">ID or Registration No. <span class="nim-req">*</span></label>
+              <label class="inv-lbl">ID or Registration No. <span v-if="isRegistered" class="nim-req">*</span></label>
               <input v-model="form.id_no" class="inv-fi" :style="errStyle('id_no')" @input="delete formErrors.id_no"/>
               <div v-if="formErrors.id_no" class="ct-err">{{ formErrors.id_no }}</div>
             </div>
             <div class="inv-field">
-              <label class="inv-lbl">KRA PIN <span class="nim-req">*</span></label>
+              <label class="inv-lbl">KRA PIN <span v-if="isRegistered" class="nim-req">*</span></label>
               <input v-model="form.kra_pin" class="inv-fi" :style="errStyle('kra_pin')" placeholder="A123456789Z" maxlength="11"
                 @input="form.kra_pin=form.kra_pin.toUpperCase().replace(/[^A-Z0-9]/g,''); delete formErrors.kra_pin"/>
               <div v-if="formErrors.kra_pin" class="ct-err">{{ formErrors.kra_pin }}</div>
             </div>
             <div class="inv-field">
-              <label class="inv-lbl">Tax Certificate Expiry <span class="nim-req">*</span></label>
+              <label class="inv-lbl">Tax Certificate Expiry <span v-if="isRegistered" class="nim-req">*</span></label>
               <input type="date" v-model="form.tax_cert_expiry" class="inv-fi" :style="errStyle('tax_cert_expiry')" @input="delete formErrors.tax_cert_expiry"/>
               <div v-if="formErrors.tax_cert_expiry" class="ct-err">{{ formErrors.tax_cert_expiry }}</div>
             </div>
@@ -216,7 +232,7 @@ import { fmtDate } from "../utils/format.js";
 import { ownerName } from "../utils/userNames.js";
 import { icon } from "../utils/icons.js";
 import {
-  CONTRACTOR_TYPES, isCertExpired, contractorInitials, matchesFilter, countsFor, matchesSearch, validateContractor, cleanPhone,
+  CONTRACTOR_TYPES, REGISTRATION_STATUSES, registrationOf, isCertExpired, contractorInitials, matchesFilter, countsFor, matchesSearch, validateContractor, cleanPhone,
 } from "../utils/labourContractor.js";
 
 const { toast } = useToast();
@@ -238,6 +254,7 @@ const deleting = ref(false);
 const busyName = ref("");
 const formErrors = reactive({});
 const form = reactive({});
+const isRegistered = computed(() => registrationOf(form) === "Registered");
 function onPhoneInput(e) {   // digits, spaces and a leading + only
   const v = cleanPhone(e.target.value);
   e.target.value = v;
@@ -247,7 +264,7 @@ const canEditRow = true;
 
 function blankForm() {
   return {
-    name: "", contractor_name: "", contractor_type: "Individual", id_no: "", kra_pin: "", tax_cert_expiry: "",
+    name: "", contractor_name: "", contractor_type: "Individual", registration_status: "Registered", id_no: "", kra_pin: "", tax_cert_expiry: "",
     phone: "", bank_details: "", nca_reg_no: "", owner: "", creation: "", modified: "", modified_by: "",
   };
 }
@@ -282,7 +299,7 @@ async function load() {
   loading.value = true;
   try {
     const rows = await apiList(DT, {
-      fields: ["name", "contractor_name", "contractor_type", "id_no", "kra_pin", "tax_cert_expiry", "phone",
+      fields: ["name", "contractor_name", "contractor_type", "registration_status", "id_no", "kra_pin", "tax_cert_expiry", "phone",
         "bank_details", "nca_reg_no", "disabled", "owner", "creation", "modified", "modified_by"],
       order: "contractor_name asc", limit: 500,
     });
@@ -317,9 +334,10 @@ async function saveContractor() {
       company,
       contractor_name: form.contractor_name.trim(),
       contractor_type: form.contractor_type,
+      registration_status: registrationOf(form),
       id_no: form.id_no.trim(),
       kra_pin: form.kra_pin.trim().toUpperCase(),
-      tax_cert_expiry: form.tax_cert_expiry,
+      tax_cert_expiry: form.tax_cert_expiry || null,
       phone: (form.phone || "").trim(),
       bank_details: (form.bank_details || "").trim(),
       nca_reg_no: (form.nca_reg_no || "").trim(),
