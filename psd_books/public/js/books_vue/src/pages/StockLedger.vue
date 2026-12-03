@@ -174,7 +174,16 @@ const sortCol=ref("posting_date"),sortDir=ref("desc");
 const now=new Date();
 const firstOfMonth=new Date(now.getFullYear(),now.getMonth(),1).toISOString().slice(0,10);
 const filters=reactive({item:"",warehouse:"",from_date:firstOfMonth,to_date:now.toISOString().slice(0,10)});
-async function load(){loading.value=true;loaded.value=true;try{const co=await resolveCompany();const f=[["company","=",co],["is_cancelled","=",0]];if(filters.item)f.push(["item_code","=",filters.item]);if(filters.warehouse)f.push(["warehouse","=",filters.warehouse]);if(filters.from_date)f.push(["posting_date",">=",filters.from_date]);if(filters.to_date)f.push(["posting_date","<=",filters.to_date]);list.value=await apiList("Stock Ledger Entry",{fields:["name","posting_date","posting_time","creation","item_code","warehouse","voucher_type","voucher_no","actual_qty","qty_after_transaction","stock_value_difference","valuation_rate"],filters:f,limit:100000,order:"posting_date asc"});await attachItemNames();await attachWarehouseFlow();}catch(e){toast.error(e.message||"Failed to load stock ledger");}finally{loading.value=false;}}
+// Balance Qty is recomputed here in date/time order per item+warehouse. The stored qty_after_transaction is a snapshot taken at submit time, so back-dated
+// entries and cancel reversals made it look wrong. Cancelled rows and their reversals are counted in the total but not shown; the date filter is applied after.
+function runningBalance(rows){
+  const key=e=>e.item_code+"|"+e.warehouse;
+  const ord=(a,b)=>String(a.posting_date||"").localeCompare(String(b.posting_date||""))||String(a.posting_time||"").localeCompare(String(b.posting_time||""))||String(a.creation||"").localeCompare(String(b.creation||""));
+  const run={};
+  const out=[...rows].sort(ord).map(e=>{const k=key(e);run[k]=Math.round(((run[k]||0)+flt(e.actual_qty))*10000)/10000;return{...e,qty_after_transaction:run[k]};});
+  return out.filter(e=>!e.is_cancelled&&(!filters.from_date||String(e.posting_date)>=filters.from_date)&&(!filters.to_date||String(e.posting_date)<=filters.to_date));
+}
+async function load(){loading.value=true;loaded.value=true;try{const co=await resolveCompany();const f=[["company","=",co]];if(filters.item)f.push(["item_code","=",filters.item]);if(filters.warehouse)f.push(["warehouse","=",filters.warehouse]);list.value=await apiList("Stock Ledger Entry",{fields:["name","posting_date","posting_time","creation","item_code","warehouse","voucher_type","voucher_no","actual_qty","qty_after_transaction","stock_value_difference","valuation_rate","is_cancelled"],filters:f,limit:100000,order:"posting_date asc"});list.value=runningBalance(list.value);await attachItemNames();await attachWarehouseFlow();}catch(e){toast.error(e.message||"Failed to load stock ledger");}finally{loading.value=false;}}
 const filteredRows=computed(()=>{
   let r=list.value;
   if(dirFilter.value==="in")r=r.filter(e=>flt(e.actual_qty)>0);
