@@ -186,6 +186,7 @@ class PurchaseReceipt(Document):
 
     def on_cancel(self):
         self._guard_not_billed()
+        self._guard_stock_still_on_hand()
         self._adjust_po_received(direction=-1)
         self._release_ordered_qty(direction=+1)    # receipt reversed → restore "on order"
         self.db_set("status", "Cancelled", update_modified=False)
@@ -222,6 +223,53 @@ class PurchaseReceipt(Document):
                     "Billed (GR/IR) against it. Cancel/amend the Purchase Invoice "
                     "first, then cancel this receipt."
                 ).format(self.name, po, names))
+
+    def _guard_stock_still_on_hand(self):
+        """
+        Block cancelling unless every received item is still on hand in its
+        warehouse. Cancelling reverses the receipt's stock, so if the stock was
+        already transferred out, the warehouse would go short and the transfer
+        would keep a quantity that no longer has a source.
+
+        All shortfalls are collected first and reported together. The cancel is
+        all-or-nothing: nothing is reversed unless every line is covered.
+        """
+        # Net qty this receipt put into each (item, warehouse) via its auto Stock Entries.
+        se_names = [r.name for r in frappe.get_all(
+            "Stock Entry",
+            filters={"reference_doctype": self.doctype, "reference_name": self.name, "docstatus": 1},
+            fields=["name"],
+        )]
+        if not se_names:
+            return
+
+        sles = frappe.get_all(
+            "Stock Ledger Entry",
+            filters={"voucher_type": "Stock Entry", "voucher_no": ["in", se_names], "is_cancelled": 0},
+            fields=["item_code", "warehouse", "actual_qty"],
+        )
+        to_reverse = {}
+        for sle in sles:
+            key = (sle.item_code, sle.warehouse)
+            to_reverse[key] = flt(to_reverse.get(key)) + flt(sle.actual_qty)
+
+        shortfalls = []
+        for (item_code, warehouse), qty in to_reverse.items():
+            if qty <= 0:
+                continue  # nothing to reverse for this line
+            available = flt(frappe.db.get_value(
+                "Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty",
+            ) or 0)
+            if available < qty:
+                shortfalls.append(_("{0} in {1}: available {2}, required {3}").format(
+                    item_code, warehouse, frappe.bold(available), frappe.bold(qty)))
+
+        if shortfalls:
+            frappe.throw(_(
+                "Cannot cancel {0} — insufficient stock to reverse the receipt. "
+                "Stock has already been moved out or consumed:<br>{1}<br>"
+                "Cancel or reverse the transfers that used this stock first, then cancel this receipt."
+            ).format(self.name, "<br>".join(shortfalls)))
 
     def _release_ordered_qty(self, direction: int):
         """
