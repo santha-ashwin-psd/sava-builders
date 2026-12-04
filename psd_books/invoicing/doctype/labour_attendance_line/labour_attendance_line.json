@@ -119,6 +119,21 @@
    "label": "SHA"
   },
   {
+   "fieldname": "sha_pct",
+   "fieldtype": "Percent",
+   "label": "SHA %"
+  },
+  {
+   "fieldname": "nssf",
+   "fieldtype": "Currency",
+   "label": "NSSF"
+  },
+  {
+   "fieldname": "nssf_pct",
+   "fieldtype": "Percent",
+   "label": "NSSF %"
+  },
+  {
    "fieldname": "total",
    "fieldtype": "Currency",
    "label": "Total",

@@ -144,7 +144,7 @@
                   <tr>
                     <th class="vt-th">#</th><th class="vt-th">ID No.</th><th class="vt-th">Name</th><th class="vt-th">Grade</th><th class="vt-th">Area of Work</th>
                     <th v-for="(d, i) in DAYS" :key="d.key" class="vt-th" style="text-align:center">{{ d.label }}<div class="ct-dd">{{ dates[i] }}</div></th>
-                    <th class="vt-th vt-th-r">Days</th><th class="vt-th vt-th-r">Rate/Day</th><th class="vt-th vt-th-r">OT Hrs</th><th class="vt-th vt-th-r">OT Amt</th><th class="vt-th vt-th-r">SHA</th><th class="vt-th vt-th-r">Total</th>
+                    <th class="vt-th vt-th-r">Days</th><th class="vt-th vt-th-r">Rate/Day</th><th class="vt-th vt-th-r">OT Hrs</th><th class="vt-th vt-th-r">OT Amt</th><th class="vt-th vt-th-r">SHA</th><th class="vt-th vt-th-r">NSSF</th><th class="vt-th vt-th-r">Total</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -167,14 +167,15 @@
                     <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="r.rate" @input="onNumInput($event, r, 'rate')" class="inv-fi" style="width:80px;text-align:right" :disabled="!ac.canEdit" :aria-label="'Rate per day, ' + r.employee_name"/></td>
                     <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="r.ot_hours" @input="onNumInput($event, r, 'ot_hours')" class="inv-fi" style="width:64px;text-align:right" :disabled="!ac.canEdit" :aria-label="'OT hours, ' + r.employee_name"/></td>
                     <td class="vt-td vt-td-r">{{ fmtOt(figures(r).otAmount) }}</td>
-                    <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="r.sha" @input="onNumInput($event, r, 'sha')" class="inv-fi" style="width:72px;text-align:right" :disabled="!ac.canEdit" :aria-label="'SHA, ' + r.employee_name"/></td>
+                    <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="deductionText(r, 'sha')" @input="onDeductionInput($event, r, 'sha')" class="inv-fi" style="width:84px;text-align:right" :disabled="!ac.canEdit" :aria-label="'SHA, ' + r.employee_name" placeholder="amount or %"/><div v-if="r.sha_pct" style="font-size:11px;color:#6b7280">= {{ fmtOt(figures(r).sha) }}</div></td>
+                    <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="deductionText(r, 'nssf')" @input="onDeductionInput($event, r, 'nssf')" class="inv-fi" style="width:84px;text-align:right" :disabled="!ac.canEdit" :aria-label="'NSSF, ' + r.employee_name" placeholder="amount or %"/><div v-if="r.nssf_pct" style="font-size:11px;color:#6b7280">= {{ fmtOt(figures(r).nssf) }}</div></td>
                     <td class="vt-td vt-td-r"><b>{{ fmtKES(figures(r).total) }}</b><div v-if="rowError(r)" class="ct-err">{{ rowError(r) }}</div></td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <div class="at-foot">
-              <div class="ct-info"><span v-html="icon('info',14)"></span>Total = days x rate + OT amount - SHA, rounded to the shilling. OT amount = OT hours x rate / 8. A worker with no days and no OT is paid nothing.</div>
+              <div class="ct-info"><span v-html="icon('info',14)"></span>Total = days x rate + OT amount - SHA - NSSF, rounded to the shilling. OT amount = OT hours x rate / 8. A worker with no days and no OT is paid nothing. SHA and NSSF: type an amount, or a % of the gross wage (e.g. 2.75%).</div>
               <div v-if="rows.length" class="at-totals">{{ projectName ? projectName + ' · ' : '' }}Week: {{ totals.employees }} workers paid, {{ totals.days }} worker-days, wages KES {{ fmtKES(totals.total) }}</div>
             </div>
           </div>
@@ -227,7 +228,7 @@ import { icon } from "../utils/icons.js";
 import { todayISO } from "../utils/labourContractor.js";
 import { statusClass, fmtKES } from "../utils/labourContract.js";
 import {
-  PENDING, APPROVED, SUBMITTED, SENT_BACK, CANCELLED, DAYS, GRADES, gradeLabel, weekLabel, dayDates, figures, totalsOf, mergeRows, rowError,
+  PENDING, APPROVED, SUBMITTED, SENT_BACK, CANCELLED, DAYS, GRADES, gradeLabel, weekLabel, dayDates, figures, deductionText, totalsOf, mergeRows, rowError,
   sheetBlockers, validateSheet, canTick, matchesFilter, countsFor, kpiFor, matchesSearch, actionState, canDelete, amendedNames, toDoc, printHtml, cleanNumber,
 } from "../utils/labourAttendance.js";
 
@@ -269,10 +270,15 @@ async function loadAudit(name) {
 watch(() => [form.name, form.status], () => loadAudit(form.name));
 
 const canWrite = computed(() => canEditModule("admin"));
-function onNumInput(e, r, key) {   // Rate, OT hours, SHA: digits and one decimal point only
+function onNumInput(e, r, key) {   // Rate, OT hours: digits and one decimal point only
   const c = cleanNumber(e.target.value);
   e.target.value = c;
   r[key] = c;
+}
+function onDeductionInput(e, r, key) {   // SHA / NSSF: an amount, or a % of the gross wage when typed with %
+  const raw = e.target.value;
+  if (raw.includes("%")) { const p = cleanNumber(raw); r[key + "_pct"] = p; r[key] = ""; e.target.value = p ? p + "%" : ""; }
+  else { r[key] = cleanNumber(raw); r[key + "_pct"] = ""; e.target.value = r[key]; }
 }
 const blank = () => ({ name: "", status: "Draft", project: "", project_saved: "", week_date: todayISO(), raised_by: "", approved_by: "", approved_on: "", submitted_by: "", submitted_on: "", rejection_reason: "", cancelled_by: "", cancelled_on: "", cancel_reason: "", amends_sheet: "" });
 function resetForm(src) {

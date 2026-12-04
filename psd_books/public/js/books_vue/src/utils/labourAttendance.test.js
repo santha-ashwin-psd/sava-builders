@@ -111,7 +111,7 @@ describe("blockers and errors", () => {
 		expect(out).toHaveLength(1); expect(out[0]).toContain("Ann");
 	});
 	it("blocks a total below zero and negative inputs", () => {
-		expect(rowError(row(1, { rate: 100, sha: 125 }))).toBe("SHA is more than the wage");
+		expect(rowError(row(1, { rate: 100, sha: 125 }))).toBe("SHA and NSSF are more than the wage");
 		expect(rowError(row(1, { rate: -1 }))).toBe("Rate can't be negative");
 		expect(rowError(row(1, { ot_hours: -1 }))).toBe("OT hours can't be negative");
 		expect(rowError(row(1, { sha: -1 }))).toBe("SHA can't be negative");

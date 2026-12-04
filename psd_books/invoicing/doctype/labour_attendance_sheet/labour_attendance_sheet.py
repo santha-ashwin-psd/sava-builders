@@ -36,10 +36,11 @@ CANCELLABLE = (SENT_BACK, APPROVED, SUBMITTED)
 LOCKED = (PENDING, APPROVED, SUBMITTED, CANCELLED)
 APPROVER_ROLE = "Director"
 DAYS = ("d_sat", "d_sun", "d_mon", "d_tue", "d_wed", "d_thu", "d_fri")
-INPUT_KEYS = ("grade", "area_of_work") + DAYS + ("rate", "ot_hours", "sha")
-CARRY_KEYS = ("area_of_work", "rate", "sha")   # OT hours are never carried from the earlier sheet
+INPUT_KEYS = ("grade", "area_of_work") + DAYS + ("rate", "ot_hours", "sha", "sha_pct", "nssf", "nssf_pct")
+CARRY_KEYS = ("area_of_work", "rate", "sha", "sha_pct", "nssf", "nssf_pct")   # OT hours are never carried from the earlier sheet
 LINE_KEYS = ("employee", "employee_name", "id_no") + INPUT_KEYS
 DEFAULT_GRADE, DEFAULT_SHA = "C", 125
+DEFAULT_NSSF_PCT = 0.06   # % of the gross wage
 GRADE_OF_SKILL = {"Skilled": "SK", "Unskilled": "C"}   # Labour Worker.skill -> stored grade
 DAY_LABEL = {"d_sat": "Sat", "d_sun": "Sun", "d_mon": "Mon", "d_tue": "Tue", "d_wed": "Wed", "d_thu": "Thu", "d_fri": "Fri"}
 
@@ -63,12 +64,20 @@ def days_of(line):
 	return sum(1 for k in DAYS if flt(line.get(k)))
 
 
+def deduction(line, key, gross):
+	"""SHA or NSSF of a line: the % of the gross wage when a % is given, else the amount typed."""
+	pct = flt(line.get(key + "_pct"))
+	return float(_half_up(gross * pct / 100, 2)) if pct else flt(line.get(key))
+
+
 def figures(line):
-	"""Days, OT amount and Total of one line (dict or row)."""
-	days, rate, sha = days_of(line), flt(line.get("rate")), flt(line.get("sha"))
+	"""Days, OT amount, SHA, NSSF and Total of one line (dict or row). Gross = days x rate + OT amount."""
+	days, rate = days_of(line), flt(line.get("rate"))
 	ot_amount = float(_half_up(flt(line.get("ot_hours")) * rate / 8, 2))
-	total = 0 if (days == 0 and ot_amount == 0) else int(_half_up(days * rate + ot_amount - sha))
-	return {"days": days, "ot_amount": ot_amount, "total": total}
+	gross = days * rate + ot_amount
+	sha, nssf = deduction(line, "sha", gross), deduction(line, "nssf", gross)
+	total = 0 if (days == 0 and ot_amount == 0) else int(_half_up(gross - sha - nssf))
+	return {"days": days, "ot_amount": ot_amount, "sha": sha, "nssf": nssf, "total": total}
 
 
 def _label(line):
@@ -78,9 +87,12 @@ def _label(line):
 def line_errors(lines):
 	out = []
 	for ln in lines:
-		for key, name in (("rate", _("Rate per day")), ("ot_hours", _("OT hours")), ("sha", _("SHA"))):
+		for key, name in (("rate", _("Rate per day")), ("ot_hours", _("OT hours")), ("sha", _("SHA")), ("nssf", _("NSSF"))):
 			if flt(ln.get(key)) < 0:
 				out.append(_("{0} can't be negative for {1}.").format(name, _label(ln)))
+		for key, name in (("sha_pct", _("SHA %")), ("nssf_pct", _("NSSF %"))):
+			if not 0 <= flt(ln.get(key)) <= 100:
+				out.append(_("{0} must be between 0 and 100 for {1}.").format(name, _label(ln)))
 	return out
 
 
@@ -94,7 +106,7 @@ def blockers(lines):
 		if flt(ln.get("rate")) <= 0:
 			out.append(_("Rate per day is missing for {0}.").format(_label(ln)))
 		elif figures(ln)["total"] < 0:
-			out.append(_("The total for {0} is below zero: SHA is more than the wage.").format(_label(ln)))
+			out.append(_("The total for {0} is below zero: SHA and NSSF are more than the wage.").format(_label(ln)))
 	return out + line_errors(lines)
 
 
@@ -277,7 +289,7 @@ def previous_values(week_start, company):
 	co = " and s2.company = %(co)s" if company else ""
 	co_main = " and s.company = %(co)s" if company else ""
 	rows = frappe.db.sql(
-		"select l.employee, l.grade, l.area_of_work, l.rate, l.sha from `tabLabour Attendance Line` l"
+		"select l.employee, l.grade, l.area_of_work, l.rate, l.sha, l.sha_pct, l.nssf, l.nssf_pct from `tabLabour Attendance Line` l"
 		" join `tabLabour Attendance Sheet` s on s.name = l.parent where s.status != 'Cancelled'" + co_main
 		+ " and s.week_start = (select max(s2.week_start) from `tabLabour Attendance Sheet` s2"
 		" where s2.week_start < %(ws)s and s2.status != 'Cancelled'" + co + ")",
@@ -294,7 +306,9 @@ def baseline_rows(week_start, company, project):
 		row = {"employee": e["name"], "employee_name": e.get("worker_name"), "id_no": e.get("id_no") or "",
 			"grade": GRADE_OF_SKILL.get(e.get("skill")) or DEFAULT_GRADE, "area_of_work": (p and p.get("area_of_work")) or "",
 			"rate": flt(e.get("rate")) or (flt(p.get("rate")) if p else 0), "ot_hours": 0,
-			"sha": flt(p.get("sha")) if p else DEFAULT_SHA}
+			"sha": flt(p.get("sha")) if p else DEFAULT_SHA, "sha_pct": flt(p.get("sha_pct")) if p else 0,
+			"nssf": flt(p.get("nssf")) if p else 0,
+			"nssf_pct": flt(p.get("nssf_pct")) if p and (p.get("nssf") or p.get("nssf_pct")) else DEFAULT_NSSF_PCT}
 		row.update({k: 0 for k in DAYS})
 		rows.append(row)
 	return rows

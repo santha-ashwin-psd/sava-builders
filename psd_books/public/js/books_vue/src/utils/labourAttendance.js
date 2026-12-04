@@ -59,19 +59,27 @@ const half = (x, places) => { const f = 10 ** places; return Math.sign(x) * Math
 
 export function daysOf(r) { return DAYS.reduce((a, d) => a + (Number(r[d.key]) ? 1 : 0), 0); }
 
-// Days, OT amount and Total of one row (same rules as the server: no days and no OT pays nothing, no SHA).
+// SHA / NSSF of a row: the % of the gross wage when a % is given, else the amount typed.
+export function deduction(r, key, gross) { const pct = num(r[key + "_pct"]); return pct ? half(gross * pct / 100, 2) : num(r[key]); }
+
+// Days, OT amount, gross, SHA, NSSF and Total of one row (same rules as the server). No days and no OT pays nothing.
 export function figures(r) {
-	const days = daysOf(r), rate = num(r.rate), sha = num(r.sha);
+	const days = daysOf(r), rate = num(r.rate);
 	const otAmount = half(num(r.ot_hours) * rate / 8, 2);
-	const total = days === 0 && otAmount === 0 ? 0 : half(days * rate + otAmount - sha, 0);
-	return { days, otAmount, total };
+	const gross = days * rate + otAmount;
+	const sha = deduction(r, "sha", gross), nssf = deduction(r, "nssf", gross);
+	const total = days === 0 && otAmount === 0 ? 0 : half(gross - sha - nssf, 0);
+	return { days, otAmount, gross, sha, nssf, total };
 }
 
+// What the SHA / NSSF box shows: "2.75%" when a % is set, else the amount.
+export function deductionText(r, key) { return r[key + "_pct"] ? r[key + "_pct"] + "%" : (r[key] ?? ""); }
+
 export function totalsOf(rows) {
-	const out = { employees: 0, days: 0, otAmount: 0, sha: 0, total: 0 };
+	const out = { employees: 0, days: 0, otAmount: 0, sha: 0, nssf: 0, total: 0 };
 	for (const r of rows) {
 		const f = figures(r);
-		if (f.days > 0 || num(r.ot_hours) > 0) { out.employees++; out.sha += num(r.sha); }
+		if (f.days > 0 || num(r.ot_hours) > 0) { out.employees++; out.sha += f.sha; out.nssf += f.nssf; }
 		out.days += f.days; out.otAmount += f.otAmount; out.total += f.total;
 	}
 	return out;
@@ -84,7 +92,7 @@ export function totalsOf(rows) {
 // added = names of workers new to the sheet.
 export function mergeRows(baseline = [], current = [], info = {}) {
 	const cur = new Map(current.map((r) => [r.employee, r]));
-	const inputs = ["grade", "area_of_work", "rate", "ot_hours", "sha", ...DAYS.map((d) => d.key)];
+	const inputs = ["grade", "area_of_work", "rate", "ot_hours", "sha", "sha_pct", "nssf", "nssf_pct", ...DAYS.map((d) => d.key)];
 	const added = [];
 	const rows = baseline.map((b) => {
 		const c = cur.get(b.employee);
@@ -111,8 +119,10 @@ export function rowError(r) {
 	if (num(r.rate) < 0) return "Rate can't be negative";
 	if (num(r.ot_hours) < 0) return "OT hours can't be negative";
 	if (num(r.sha) < 0) return "SHA can't be negative";
+	if (num(r.nssf) < 0) return "NSSF can't be negative";
+	if (num(r.sha_pct) > 100 || num(r.nssf_pct) > 100) return "SHA or NSSF % can't be over 100";
 	const f = figures(r);
-	if ((f.days > 0 || num(r.ot_hours) > 0) && num(r.rate) > 0 && f.total < 0) return "SHA is more than the wage";
+	if ((f.days > 0 || num(r.ot_hours) > 0) && num(r.rate) > 0 && f.total < 0) return "SHA and NSSF are more than the wage";
 	return "";
 }
 
@@ -203,7 +213,7 @@ export function toDoc(form, rows, company) {
 		lines: rows.map((r) => ({
 			employee: r.employee, grade: r.grade || "C", area_of_work: r.area_of_work || "",
 			...Object.fromEntries(DAYS.map((d) => [d.key, Number(r[d.key]) ? 1 : 0])),
-			rate: num(r.rate), ot_hours: num(r.ot_hours), sha: num(r.sha),
+			rate: num(r.rate), ot_hours: num(r.ot_hours), sha: num(r.sha), sha_pct: num(r.sha_pct), nssf: num(r.nssf), nssf_pct: num(r.nssf_pct),
 		})),
 	};
 }
@@ -216,15 +226,15 @@ const fmtOt = (v) => (Math.round(num(v) * 100) / 100).toLocaleString("en-US", { 
 export function printHtml(weekIso, rows, projectName = "") {
 	const dd = dayDates(weekIso), t = totalsOf(rows);
 	const head = "<tr><th rowspan=\"2\">S.NO</th><th rowspan=\"2\">NAMES</th><th rowspan=\"2\">ID NO.</th><th rowspan=\"2\">Grade</th><th rowspan=\"2\">AREA OF WORK</th>"
-		+ dd.map((x) => "<th>" + x + "</th>").join("") + "<th rowspan=\"2\">Days</th><th rowspan=\"2\">Rate</th><th rowspan=\"2\">OT</th><th rowspan=\"2\">OT amount</th><th rowspan=\"2\">SHA</th><th rowspan=\"2\">Total</th><th rowspan=\"2\" class=\"sg\">SIGNATURE</th><th rowspan=\"2\" class=\"sg\">ID NO</th></tr>"
+		+ dd.map((x) => "<th>" + x + "</th>").join("") + "<th rowspan=\"2\">Days</th><th rowspan=\"2\">Rate</th><th rowspan=\"2\">OT</th><th rowspan=\"2\">OT amount</th><th rowspan=\"2\">SHA</th><th rowspan=\"2\">NSSF</th><th rowspan=\"2\">Total</th><th rowspan=\"2\" class=\"sg\">SIGNATURE</th><th rowspan=\"2\" class=\"sg\">ID NO</th></tr>"
 		+ "<tr>" + DAYS.map((d) => "<th>" + d.label + "</th>").join("") + "</tr>";
 	const body = rows.map((r, i) => {
 		const f = figures(r);
 		return "<tr><td>" + (i + 1) + "</td><td class=\"l\">" + esc(r.employee_name) + "</td><td>" + esc(r.id_no) + "</td><td>" + esc(gradeLabel(r.grade)) + "</td><td>" + esc(r.area_of_work) + "</td>"
 			+ DAYS.map((d) => "<td>" + (Number(r[d.key]) ? 1 : 0) + "</td>").join("")
-			+ "<td>" + f.days + "</td><td>" + fmt(r.rate) + "</td><td>" + (num(r.ot_hours) ? fmtOt(r.ot_hours) : "") + "</td><td>" + fmtOt(f.otAmount) + "</td><td>" + fmt(r.sha) + "</td><td><b>" + fmt(f.total) + "</b></td><td></td><td></td></tr>";
+			+ "<td>" + f.days + "</td><td>" + fmt(r.rate) + "</td><td>" + (num(r.ot_hours) ? fmtOt(r.ot_hours) : "") + "</td><td>" + fmtOt(f.otAmount) + "</td><td>" + fmt(f.sha) + "</td><td>" + fmt(f.nssf) + "</td><td><b>" + fmt(f.total) + "</b></td><td></td><td></td></tr>";
 	}).join("");
-	const foot = "<tr class=\"tt\"><td colspan=\"12\" class=\"l\"><b>Total (" + t.employees + " workers)</b></td><td><b>" + t.days + "</b></td><td></td><td></td><td><b>" + fmtOt(t.otAmount) + "</b></td><td><b>" + fmt(t.sha) + "</b></td><td><b>" + fmt(t.total) + "</b></td><td></td><td></td></tr>";
+	const foot = "<tr class=\"tt\"><td colspan=\"12\" class=\"l\"><b>Total (" + t.employees + " workers)</b></td><td><b>" + t.days + "</b></td><td></td><td></td><td><b>" + fmtOt(t.otAmount) + "</b></td><td><b>" + fmt(t.sha) + "</b></td><td><b>" + fmt(t.nssf) + "</b></td><td><b>" + fmt(t.total) + "</b></td><td></td><td></td></tr>";
 	return "<!doctype html><html><head><meta charset=\"utf-8\"><title>Weekly wages payment sheet " + esc(weekTitleDates(weekIso)) + "</title><style>"
 		+ "@page{size:A4 landscape;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;font-size:11px;margin:0}h1{font-size:13px;text-align:center;text-decoration:underline;margin:0 0 8px}"
 		+ "table{border-collapse:collapse;width:100%}th,td{border:1px solid #000;padding:3px 4px;text-align:center}td.l{text-align:left}th.sg{min-width:70px}tr.tt td{background:#f3f3f3}p.pj{margin:0 0 8px;font-weight:bold;text-align:center}</style></head><body>"
