@@ -141,6 +141,8 @@ export const NAV = [
   { section: "Settings" },
   { path: "/settings/users",                label: "Users",            icon: "users",      module: "admin"      },
   { path: "/employees",                     label: "Employees",        icon: "user",       module: "admin"      },
+  { path: "/employee-attendance",           label: "Attendance",       icon: "check",      module: "admin",     doctype: "Employee Attendance" },
+  { path: "/employee-attendance/monthly",   label: "Monthly Attendance", icon: "calendar", module: "admin",     doctype: "Employee Attendance" },
   { path: "/settings/profile",              label: "My Profile",       icon: "user",       module: null         },
   { path: "/settings/company",              label: "Company",          icon: "building",   module: "admin"      },
   { path: "/settings/email",                label: "Email & SMTP",     icon: "mail",       module: "admin"      },

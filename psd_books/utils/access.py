@@ -127,6 +127,9 @@ DOCTYPE_MODULE["Labour Worker"] = "admin"
 DOCTYPE_MODULE["Labour Contract"] = "admin"
 DOCTYPE_MODULE["Labour Weekly Bill"] = "admin"
 DOCTYPE_MODULE["Labour Attendance Sheet"] = "admin"
+# Sava: Employee Attendance (Settings > Attendance): marked by every Sava job role; a Site Engineer only for
+# employees on a project they manage (api/employee_attendance.py).
+DOCTYPE_MODULE["Employee Attendance"] = "admin"
 
 # Sava A17: who may read / raise each document, by Sava job role (same as the plan and the
 # doctype permission rows). For a user holding at least one Sava role this REPLACES the module
@@ -172,6 +175,7 @@ SAVA_ACCESS = {
     "Labour Weekly Bill": {"read": _CONTRACTOR_ROLES, "write": _CONTRACTOR_ROLES, "cancel_delete": _CONTRACTOR_ROLES},
     # Labour Attendance Sheets (weekly wages): same people; only a Director approves (api/labour_attendance.py)
     "Labour Attendance Sheet": {"read": _CONTRACTOR_ROLES, "write": _CONTRACTOR_ROLES, "cancel_delete": _CONTRACTOR_ROLES},
+    "Employee Attendance": {"read": _ALL_SAVA, "write": _ALL_SAVA},
 }
 
 

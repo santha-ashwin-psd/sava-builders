@@ -29,6 +29,8 @@ const AssetQuantityAdjustment = () => import("./pages/AssetQuantityAdjustment.vu
 const Department = () => import("./pages/Department.vue");
 const Projects = () => import("./pages/Projects.vue");
 const Employees = () => import("./pages/Employees.vue");
+const EmployeeAttendance = () => import("./pages/EmployeeAttendance.vue");
+const MonthlyAttendance = () => import("./pages/MonthlyAttendance.vue");
 const DepreciationSchedule = () => import("./pages/DepreciationSchedule.vue");
 const MaintenanceLog = () => import("./pages/MaintenanceLog.vue");
 const OpeningStockBatchEntry = () => import("./pages/OpeningStockBatchEntry.vue");
@@ -282,6 +284,21 @@ const routes = [
     name: "employees",
     component: Employees,
     meta: { module: "admin" },
+  },
+  // Attendance tool (mark Present / Absent for many employees on one date): every Sava job role reads / marks it
+  // (doc_access decides); a Site Engineer only for employees on their own project (server check).
+  {
+    path: "/employee-attendance",
+    name: "employee-attendance",
+    component: EmployeeAttendance,
+    meta: { module: "admin", doctype: "Employee Attendance" },
+  },
+  // Monthly sheet: read-only grid of the daily attendance (employees x days); same access as the Attendance tool.
+  {
+    path: "/employee-attendance/monthly",
+    name: "employee-attendance-monthly",
+    component: MonthlyAttendance,
+    meta: { module: "admin", doctype: "Employee Attendance" },
   },
   {
     path: "/settings/profile",

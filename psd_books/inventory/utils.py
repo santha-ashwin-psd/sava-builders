@@ -854,7 +854,9 @@ def update_bin(
         as_dict=True,
     )
 
-    new_actual   = max(0.0, flt(row.actual_qty)   + flt(actual_qty_delta))
+    # The ledger (StockLedgerEntry._update_bin) owns actual_qty. Never floor it
+    # here: flooring lifted negative Bins to 0 on every PO/PI/SO/DN/SI/PR touch.
+    new_actual   = flt(row.actual_qty) + flt(actual_qty_delta)
     new_reserved = max(0.0, flt(row.reserved_qty) + flt(reserved_qty_delta))
     new_ordered  = max(0.0, flt(row.ordered_qty)  + flt(ordered_qty_delta))
     new_projected = new_actual + new_ordered - new_reserved
@@ -873,14 +875,18 @@ def update_bin(
         new_stock_value = flt(row.stock_value)
         new_valuation   = flt(row.valuation_rate)
 
-    frappe.db.set_value("Bin", bin_name, {
-        "actual_qty":     round(new_actual,    4),
+    updates = {
         "reserved_qty":   round(new_reserved,  4),
         "ordered_qty":    round(new_ordered,   4),
         "projected_qty":  round(new_projected, 4),
-        "stock_value":    round(new_stock_value, 2),
-        "valuation_rate": round(new_valuation,   4),
-    }, update_modified=True)
+    }
+    if flt(actual_qty_delta) != 0:
+        updates.update({
+            "actual_qty":     round(new_actual,    4),
+            "stock_value":    round(new_stock_value, 2),
+            "valuation_rate": round(new_valuation,   4),
+        })
+    frappe.db.set_value("Bin", bin_name, updates, update_modified=True)
 
 
 # ── Stock Ledger Entry Creator ────────────────────────────────────────────────
