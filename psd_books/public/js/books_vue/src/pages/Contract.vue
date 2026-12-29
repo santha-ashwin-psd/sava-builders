@@ -88,7 +88,7 @@
           <div class="inv-fg inv-fg2">
             <div class="inv-field">
               <label class="inv-lbl">Project <span class="nim-req">*</span></label>
-              <select v-model="form.project" class="inv-fi" :style="errStyle('project')" :disabled="!ac.canEdit" @change="delete formErrors.project; delete formErrors.activity">
+              <select v-model="form.project" class="inv-fi" :style="errStyle('project')" :disabled="!ac.canEdit" @change="delete formErrors.project; delete formErrors.activity; form.activity = ''">
                 <option value="">Select project</option>
                 <option v-for="p in projectOptions" :key="p.name" :value="p.name">{{ p.project_name || p.name }}</option>
               </select>
@@ -97,7 +97,7 @@
             <div class="inv-field">
               <label class="inv-lbl">Task / Activity <span class="nim-req">*</span></label>
               <select v-model="form.activity" class="inv-fi" :style="errStyle('activity')" :disabled="!ac.canEdit" @change="delete formErrors.activity">
-                <option value="">Select activity</option>
+                <option value="">{{ form.project ? 'Select activity' : 'Select project first' }}</option>
                 <option v-for="a in activityOptions" :key="a.name" :value="a.name">{{ a.activity_name || a.name }}</option>
               </select>
               <div v-if="formErrors.activity" class="ct-err">{{ formErrors.activity }}</div>
@@ -237,7 +237,7 @@ const kpi = computed(() => kpiFor(scoped.value, paid.value));
 const filtered = computed(() => scoped.value.filter((c) => matchesFilter(c, activeFilter.value) && matchesSearch(c, search.value, names.value)));
 // Only open projects, active activities and active contractors can be picked; the one already on the contract stays listed.
 const projectOptions = computed(() => projects.value.filter((p) => p.status !== "Closed" || p.name === form.project));
-const activityOptions = computed(() => freeActivities(activities.value, list.value, form.name, form.activity));
+const activityOptions = computed(() => freeActivities(activities.value, list.value, form.name, form.activity, form.project || ""));
 const contractorOptions = computed(() => contractors.value.filter((c) => !c.disabled || c.name === form.contractor));
 const ac = computed(() => actionState(form.status, canApprove.value));
 const canDeleteDoc = computed(() => !!form.name && canDelete(form, canApprove.value));
@@ -253,7 +253,7 @@ async function load() {
       apiList(DT, { fields: ["name", "status", "project", "activity", "contractor", "start_date", "end_date", "contract_value", "narration",
         "raised_by", "approved_by", "approved_on", "rejection_reason", "closed_on", "owner", "creation", "modified_by", "modified"], order: "creation desc", limit: 1000 }),
       apiList("Project", { fields: ["name", "project_name", "status"], limit: 1000 }),
-      apiList("Labour Activity", { fields: ["name", "activity_name", "disabled"], order: "activity_code asc", limit: 500 }),
+      apiList("Labour Activity", { fields: ["name", "activity_name", "disabled", "project"], order: "activity_code asc", limit: 500 }),
       apiList("Labour Contractor", { fields: ["name", "contractor_name", "disabled", "tax_cert_expiry"], order: "contractor_name asc", limit: 1000 }),
       apiGET(API + "my_permissions", {}),
       apiGET(API + "paid_totals", {}).catch(() => ({})),   // cards only: the page still opens if this fails

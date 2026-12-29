@@ -43,9 +43,17 @@ class FakeActivity(la.LabourActivity):
 		self.activity_code = k.get("activity_code", "ACT-004")
 		self.activity_name = k.get("activity_name", "Tiling")
 		self.category = k.get("category", "Finishing")
+		self.project = k.get("project", "PRJ-0001")
+		self._old = k.get("old")   # the saved copy (None = a new activity)
 
 	def get(self, k, default=None):
 		return getattr(self, k, default)
+
+	def is_new(self):
+		return self._old is None
+
+	def get_doc_before_save(self):
+		return self._old
 
 
 class TestLabourActivity(unittest.TestCase):
@@ -82,8 +90,23 @@ class TestLabourActivity(unittest.TestCase):
 		self.assertEqual(self.sql.call_args[0][1][0], "blockwork")
 
 	def test_editing_itself_is_not_a_duplicate(self):
-		FakeActivity(name="ACT-004").validate()
+		FakeActivity(name="ACT-004", old=FakeActivity()).validate()
 		self.assertEqual(self.sql.call_args[0][1][1], "ACT-004")
+
+	def test_same_name_is_checked_within_the_project_only(self):
+		FakeActivity(project=" PRJ-0002 ").validate()
+		self.assertEqual(self.sql.call_args[0][1][2], "PRJ-0002")
+		self.assertIn("ifnull(project", self.sql.call_args[0][0])
+
+	def test_project_is_required(self):
+		for blank in (None, "", "   "):
+			self.assertIn("Project is required", self._fails(project=blank))
+		old = FakeActivity(name="ACT-004", project=None)
+		self.assertIn("Project is required", self._fails(name="ACT-004", project=None, old=old, activity_name="Other"))   # edited without a project
+
+	def test_old_activity_without_project_can_still_be_activated_or_deactivated(self):
+		old = FakeActivity(name="ACT-004", project=None)
+		FakeActivity(name="ACT-004", project=None, old=old).validate()   # only the Inactive flag changed
 
 	def test_code_uppercased_and_name_spaces_collapsed(self):
 		a = FakeActivity(activity_code=" act-009 ", activity_name="Wall   tiling")

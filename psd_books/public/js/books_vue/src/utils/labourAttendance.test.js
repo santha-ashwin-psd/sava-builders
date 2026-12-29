@@ -83,6 +83,11 @@ describe("workers moved to another project", () => {
 		for (const d of DAYS) expect(canTick(moved, d.key)).toBe(false);
 		expect(canTick(row(0), "d_mon")).toBe(true);    // an ordinary row is free
 	});
+	it("a day closed to this user cannot be ticked", () => {
+		expect(canTick(row(0), "d_sat", true)).toBe(false);
+		expect(canTick(row(0), "d_sat", false)).toBe(true);
+		expect(canTick(row(0), "d_sat")).toBe(true);
+	});
 	it("a kept row with no name gets the worker's name and ID", () => {
 		const { rows } = mergeRows(base, [row(2, { employee: "E7", employee_name: "", id_no: "" })], { E7: { worker_name: "Moved Man", id_no: "99" } });
 		const moved = rows.find((r) => r.employee === "E7");

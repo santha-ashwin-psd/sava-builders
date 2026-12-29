@@ -112,7 +112,8 @@ const labelOf = (r) => r.employee_name || r.employee;
 
 // A day box is closed when the worker is no longer on the sheet's project (the saved days are fixed) or when that day is already
 // ticked for the worker on another sheet of the week (r.taken = { day key: sheet name }).
-export function canTick(r, key) { return !r.locked && !(r.taken && r.taken[key]); }
+// `closed` is true for a day this user may not change (only a Director or the Administrator can tick a day other than today; the server sends open_days).
+export function canTick(r, key, closed = false) { return !closed && !r.locked && !(r.taken && r.taken[key]); }
 
 // Message for one row, or "".
 export function rowError(r) {

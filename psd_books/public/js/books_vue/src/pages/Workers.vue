@@ -97,6 +97,17 @@
 
       <form class="em-body" @submit.prevent="save">
         <div class="em-group">
+          <label for="wk-f-project">Project <span class="em-req">*</span></label>
+          <div class="em-field em-field-select" :class="{ open: ddOpen === 'project' }">
+            <span class="em-field-ico" v-html="icon('folder',16)"></span>
+            <button id="wk-f-project" type="button" class="em-trigger" :class="{ 'is-placeholder': !form.project }"
+              aria-haspopup="listbox" :aria-expanded="ddOpen === 'project'"
+              @click="openDD('project', $event)" @keydown="ddKey('project', $event)">{{ labelFor('project') }}</button>
+          </div>
+          <div class="em-hint">Required. The worker is listed on the weekly wages sheet of this project.</div>
+        </div>
+
+        <div class="em-group">
           <label for="wk-f-name">Worker Name <span class="em-req">*</span></label>
           <div class="em-field">
             <span class="em-field-ico" v-html="icon('user',16)"></span>
@@ -111,17 +122,6 @@
             <input id="wk-f-idno" v-model="form.id_no" maxlength="140" placeholder="ID number" />
           </div>
           <div class="em-hint">Optional. If given, it can belong to one worker only.</div>
-        </div>
-
-        <div class="em-group">
-          <label for="wk-f-project">Project</label>
-          <div class="em-field em-field-select" :class="{ open: ddOpen === 'project' }">
-            <span class="em-field-ico" v-html="icon('folder',16)"></span>
-            <button id="wk-f-project" type="button" class="em-trigger"
-              aria-haspopup="listbox" :aria-expanded="ddOpen === 'project'"
-              @click="openDD('project', $event)" @keydown="ddKey('project', $event)">{{ labelFor('project') }}</button>
-          </div>
-          <div class="em-hint">Optional. A worker with no project is not listed on any weekly wages sheet.</div>
         </div>
 
         <div class="em-group">
@@ -302,7 +302,7 @@ const ddOptions = computed(() => {
   const k = ddOpen.value;
   if (k === "skill") return [{ value: "Skilled", label: "SK" }, { value: "Unskilled", label: "USK" }];
   // Only open projects can be picked; the worker's current project stays listed even if it has since been closed.
-  if (k === "project") return [{ value: "", label: "No project" }, ...projects.value
+  if (k === "project") return [...projects.value
     .filter((p) => p.status !== "Closed" || p.name === form.value.project)
     .map((p) => ({ value: p.name, label: p.project_name || p.name }))];
   if (k === "status") return [{ value: "Active", label: "Active", dot: "is-active" }, { value: "Inactive", label: "Inactive", dot: "is-inactive" }];
@@ -313,7 +313,7 @@ function labelFor(key) {
   const v = form.value[key];
   if (key === "status") return v || "Active";
   if (key === "skill") return skillLabel(v || "Unskilled");
-  if (key === "project") { const p = projects.value.find((x) => x.name === v); return p ? (p.project_name || p.name) : "No project"; }
+  if (key === "project") { const p = projects.value.find((x) => x.name === v); return p ? (p.project_name || p.name) : "Select project"; }
   return v || "";
 }
 
@@ -361,6 +361,7 @@ function onRateInput(e) {   // digits and one decimal point only; letters are dr
 
 async function save() {
   const f = form.value;
+  if (!f.project) { toast.error("Select the Project"); return; }
   if (!(Number(f.rate) > 0)) { toast.error("Enter the Rate/Day (a number above 0)"); return; }
   saving.value = true;
   try {

@@ -1,6 +1,6 @@
 """Labour Worker master (Sava Phase 2, Labour Contract > Workers).
 
-A person paid on the Weekly Wages sheet. Name, Project (optional and can be changed or cleared; a worker with no project is on no wages sheet), ID No. (optional, but unique when given), Skilled / Unskilled, Rate per Day
+A person paid on the Weekly Wages sheet. Name, Project (required; can be changed to another project; the worker is listed on that project's wages sheet), ID No. (optional, but unique when given), Skilled / Unskilled, Rate per Day
 (KES, the screen asks for it; a new wages sheet starts each worker on this rate) and Status (Active / Inactive). Only Active workers of the sheet's project are listed on a new Weekly Wages sheet. A worker already on a wages sheet can be
 made Inactive but not deleted.
 """
@@ -40,6 +40,8 @@ class LabourWorker(Document):
 		if not self.worker_name:
 			frappe.throw(_("Worker Name is required"))
 		self.project = (getattr(self, "project", None) or "").strip() or None
+		if not self.project:
+			frappe.throw(_("Project is required"))
 		if self.skill not in SKILLS:
 			frappe.throw(_("Skilled / Unskilled must be one of: {0}").format(", ".join(SKILLS)))
 		if flt(getattr(self, "rate", 0)) < 0:

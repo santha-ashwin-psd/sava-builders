@@ -10,6 +10,8 @@ One sheet per week per project. The week runs Saturday to Friday (any date can b
   same week can't be ticked again (the screen greys it out; the server blocks it too). The line field `employee` links to the Labour Worker. The grade starts from the worker's
   Skilled (SK) / Unskilled (C); area of work and SHA are carried from the worker's line on the latest earlier sheet; the rate comes from the worker's Rate per Day (the earlier sheet's rate when the worker has none).
   The user can edit them. Day ticks and OT hours are never copied. With no earlier line: rate 0, SHA 125.
+- Ticks only on the current day: anyone who may edit the sheet can tick or untick only today's box (a past or future day is closed);
+  a Director or the Administrator user can change any day. A saved tick of an earlier day therefore stays as saved.
 - Per line: Days = ticks; OT amount = OT hours x rate / 8 (2 decimals); Total = days x rate + OT amount - SHA, rounded to the
   whole shilling (half up). A worker with no days and no OT gets Total 0 (no SHA is deducted).
 - Status: Draft -> Pending approval -> Approved -> Submitted. A Director approves or sends it back (Sent back, editable again).
@@ -145,6 +147,40 @@ def day_clashes(lines, others):
 			days = [DAY_LABEL[k] for k in DAYS if flt(ln.get(k)) and flt(o.get(k))]
 			if days:
 				out.append(_("{0} is already ticked on sheet {1} for {2}.").format(_label(ln), o.get("parent"), ", ".join(days)))
+	return out
+
+
+def today_key(week_start, today):
+	"""Day key (d_sat .. d_fri) of today in the Saturday-to-Friday week, or None when today is outside that week."""
+	ws = saturday_of(week_start)
+	today = today if isinstance(today, datetime.date) else datetime.date.fromisoformat(str(today)[:10])
+	i = (today - ws).days
+	return DAYS[i] if 0 <= i < 7 else None
+
+
+def open_day_keys(week_start, today, user, roles):
+	"""Day keys this user may tick or untick: every day for a Director or the Administrator, else only today."""
+	if can_edit_any_day(user, roles):
+		return list(DAYS)
+	k = today_key(week_start, today)
+	return [k] if k else []
+
+
+def can_edit_any_day(user, roles):
+	"""Only a Director or the Administrator user may tick a day other than today."""
+	return user == "Administrator" or APPROVER_ROLE in roles
+
+
+def tick_changes_outside(lines, saved, open_keys):
+	"""Messages for a day not in open_keys whose tick differs from the saved sheet (nothing saved = no ticks).
+	lines: dicts; saved: {worker: set of day keys saved as ticked}. A saved worker missing from lines counts as no ticks."""
+	by_worker = {ln.get("employee"): ln for ln in lines}
+	out = []
+	for w in list(by_worker) + [x for x in saved if x not in by_worker]:
+		ln = by_worker.get(w) or {"employee": w}
+		for k in DAYS:
+			if k not in open_keys and bool(flt(ln.get(k))) != (k in saved.get(w, ())):
+				out.append(_("{0}: {1} can't be changed today. Only the current day can be ticked; a Director or the Administrator can change any day.").format(_label(ln), DAY_LABEL[k]))
 	return out
 
 
@@ -421,6 +457,11 @@ class LabourAttendanceSheet(Document):
 		dup = frappe.get_all(DOCTYPE, filters=filters, pluck="name")
 		if dup:
 			frappe.throw(_("There is already a sheet {0} for this project for the week starting {1}.").format(dup[0], ws))
+		open_keys = open_day_keys(ws, frappe.utils.getdate(), frappe.session.user, frappe.get_roles())
+		if len(open_keys) < 7:
+			closed = tick_changes_outside(line_dicts(self), {} if self.is_new() else saved_days(self.name), open_keys)
+			if closed:
+				frappe.throw("<br>".join(closed))
 		baseline = baseline_rows(ws, self.get("company"), self.project)
 		before_sheet = self.name if not self.is_new() else self.get("amends_sheet")
 		blocked = new_ticks_blocked(line_dicts(self), saved_days(before_sheet), {b["employee"] for b in baseline})

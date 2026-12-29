@@ -114,22 +114,21 @@ class TestValidate(unittest.TestCase):
 
 
 class TestProject(unittest.TestCase):
-	def test_project_is_optional_for_a_new_worker(self):
+	def test_project_is_required(self):
 		for blank in (None, "", "   "):
-			w = FakeWorker(project=blank)
-			check(w)
-			self.assertIsNone(w.project)
+			with self.assertRaises(Exception) as cm:
+				check(FakeWorker(project=blank))
+			self.assertIn("Project is required", str(cm.exception))
 
 	def test_worker_with_project_passes(self):
 		w = FakeWorker(project=" PRJ-0001 ")
 		check(w)
 		self.assertEqual(w.project, "PRJ-0001")
 
-	def test_project_can_be_changed_or_cleared(self):
+	def test_project_can_be_changed_but_not_cleared(self):
 		check(FakeWorker(name="WRK-00001", project="PRJ-0002"))
-		w = FakeWorker(name="WRK-00001", project="")
-		check(w)
-		self.assertIsNone(w.project)
+		with self.assertRaises(Exception):
+			check(FakeWorker(name="WRK-00001", project=""))
 
 	def test_project_check_is_gone(self):
 		self.assertFalse(hasattr(lw, "check_project"))

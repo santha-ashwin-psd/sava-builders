@@ -229,13 +229,12 @@ _LABOUR_PENDING = (
 def _labour_pending(company, user, is_director):
     """Labour documents waiting for approval (status 'Pending approval'), for the Pending Approvals card.
     Only doctypes the caller may read are listed, so a role without Labour access sees none."""
-    from psd_books.utils.access import assert_can
+    from psd_books.utils.access import can_read
 
     rows = []
     for doctype, label, amount_col, project_col in _LABOUR_PENDING:
-        try:
-            assert_can(doctype, "read", user)
-        except frappe.PermissionError:
+        # can_read does not throw: assert_can would queue a "doesn't allow you to read" message for the browser even when caught.
+        if not can_read(doctype, user):
             continue
         found = frappe.db.sql(
             f"""SELECT %(dt)s AS doctype, %(label)s AS label, name, {project_col} AS project,
@@ -253,11 +252,9 @@ def _labour_pending(company, user, is_director):
 def _labour_tiles(company, user, ps, spark_from):
     """Figures for the two Labour KPI tiles (Active Contracts, Labour Balance to Pay), or None when the caller
     may not read Labour Contracts. Balance = value - amount on Paid bills, over Approved contracts, as on the Contract screen."""
-    from psd_books.utils.access import assert_can
+    from psd_books.utils.access import can_read
 
-    try:
-        assert_can("Labour Contract", "read", user)
-    except frappe.PermissionError:
+    if not can_read("Labour Contract", user):
         return None
     from psd_books.invoicing.doctype.labour_weekly_bill import labour_weekly_bill as bills
 
@@ -272,8 +269,7 @@ def _labour_tiles(company, user, ps, spark_from):
                                 fields=["paid_on", "total_amount"], limit_page_length=0)
     count_by_status = lambda dt: {r["status"]: int(r["n"]) for r in frappe.db.sql(
         f"SELECT status, COUNT(*) AS n FROM `tab{dt}` WHERE company = %(c)s GROUP BY status", {"c": company}, as_dict=True)}
-    try:
-        assert_can("Labour Weekly Bill", "read", user)
+    if can_read("Labour Weekly Bill", user):
         bill_status = count_by_status("Labour Weekly Bill")
         unpaid = frappe.db.sql(
             """SELECT name, project, week_start, week_end, total_amount, approved_on,
@@ -286,7 +282,7 @@ def _labour_tiles(company, user, ps, spark_from):
         awaiting_payment = unpaid[:6]
         awaiting_payment_total = sum(r["total_amount"] for r in unpaid)
         awaiting_payment_count = len(unpaid)
-    except frappe.PermissionError:
+    else:
         bill_status, awaiting_payment, awaiting_payment_total, awaiting_payment_count = None, [], 0.0, 0
     return {
         "contract_status": count_by_status("Labour Contract"),

@@ -387,6 +387,30 @@ class TestCancelAmend(unittest.TestCase):
 			prev = las.previous_values(datetime.date(2026, 10, 31), "")
 		self.assertEqual(sorted(prev), ["E1", "E2"])
 
+	def test_only_today_can_be_ticked_by_others(self):
+		sat = datetime.date(2026, 12, 26)   # week Sat 26 Dec .. Fri 1 Jan
+		today = datetime.date(2026, 12, 29)   # Tuesday
+		self.assertEqual(las.today_key(sat, today), "d_tue")
+		self.assertIsNone(las.today_key(sat, datetime.date(2027, 1, 2)))
+		self.assertEqual(las.open_day_keys(sat, today, "a@x.com", {"Admin"}), ["d_tue"])
+		self.assertEqual(las.open_day_keys(sat, datetime.date(2027, 1, 2), "a@x.com", {"Admin"}), [])   # a week that is not the current one
+		self.assertEqual(las.open_day_keys(sat, today, "a@x.com", {"Director"}), list(las.DAYS))
+		self.assertEqual(las.open_day_keys(sat, today, "Administrator", set()), list(las.DAYS))
+		open_keys = ["d_tue"]
+		self.assertEqual(las.tick_changes_outside([{"employee": "E1", "employee_name": "W1", "d_tue": 1}], {}, open_keys), [])   # today: free
+		self.assertEqual(len(las.tick_changes_outside([{"employee": "E1", "employee_name": "W1", "d_mon": 1}], {}, open_keys)), 1)   # past day, new
+		self.assertEqual(len(las.tick_changes_outside([{"employee": "E1", "employee_name": "W1", "d_fri": 1}], {}, open_keys)), 1)   # future day
+		saved = {"E1": {"d_sat", "d_sun"}}
+		same = [{"employee": "E1", "employee_name": "W1", "d_sat": 1, "d_sun": 1, "d_tue": 1}]
+		self.assertEqual(las.tick_changes_outside(same, saved, open_keys), [])   # saved days unchanged
+		self.assertEqual(len(las.tick_changes_outside([{"employee": "E1", "employee_name": "W1", "d_sat": 0, "d_sun": 1}], saved, open_keys)), 1)
+		self.assertEqual(len(las.tick_changes_outside([], saved, open_keys)), 2)   # a saved worker's line missing counts as unticked
+
+	def test_only_director_or_administrator_change_any_day(self):
+		self.assertTrue(las.can_edit_any_day("Administrator", set()))
+		self.assertTrue(las.can_edit_any_day("a@x.com", {"Director"}))
+		self.assertFalse(las.can_edit_any_day("a@x.com", {"Books Admin", "Admin", "Purchase Manager"}))
+
 
 if __name__ == "__main__":
 	unittest.main()

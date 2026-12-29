@@ -3,6 +3,7 @@
 Endpoints
 - preview(week_date, project, name=None) (GET): the week (Saturday to Friday), any other sheet for that week and project, and one baseline row per
   Active Labour Worker of the project (workers with no project are left out; no days ticked; grade from the worker's Skilled / Unskilled, area, rate and SHA carried from the latest earlier sheet)
+  Also returns open_days [day keys]: the days this user may tick (all for a Director or the Administrator, else only today).
 - send_for_approval(name) (POST): Draft / Sent back -> Pending approval, after a fresh check
 - approve_sheet(name) (POST): Pending approval -> Approved; Director only (a Books Admin is not enough)
 - send_back_sheet(name, reason) (POST): Pending approval -> Sent back; Director only, reason required
@@ -63,7 +64,9 @@ def preview(week_date, project=None, name=None):
 		r.update(rules.figures(r))
 		r["taken"] = taken.get(r["employee"], {})
 	saved = frappe.db.sql_list("select distinct employee from `tabLabour Attendance Line` where parent = %s", name) if name else []
-	return {"workers": rules.worker_info(saved), "week_start": ws, "week_end": rules.friday_of(ws), "project": project, "existing_sheet": existing[0] if existing else None, "rows": rows}
+	# Days this user may tick: every day for a Director or the Administrator, else only today.
+	open_days = rules.open_day_keys(ws, frappe.utils.getdate(), frappe.session.user, frappe.get_roles())
+	return {"workers": rules.worker_info(saved), "week_start": ws, "week_end": rules.friday_of(ws), "project": project, "existing_sheet": existing[0] if existing else None, "rows": rows, "open_days": open_days}
 
 
 @frappe.whitelist(allow_guest=False, methods=["POST"])

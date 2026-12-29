@@ -38,6 +38,7 @@
       <thead>
         <tr>
           <th class="vt-th">Code</th>
+          <th class="vt-th">Project</th>
           <th class="vt-th">Activity</th>
           <th class="vt-th">Category</th>
           <th class="vt-th">Used on Contract</th>
@@ -47,10 +48,10 @@
       </thead>
       <tbody>
         <template v-if="loading">
-          <tr v-for="n in 6" :key="n" class="vt-row-shimmer"><td colspan="6"><div class="shimmer" style="height:12px;border-radius:3px;width:65%"></div></td></tr>
+          <tr v-for="n in 6" :key="n" class="vt-row-shimmer"><td colspan="7"><div class="shimmer" style="height:12px;border-radius:3px;width:65%"></div></td></tr>
         </template>
         <tr v-else-if="!filtered.length">
-          <td colspan="6" class="vt-empty">
+          <td colspan="7" class="vt-empty">
             <div class="vt-empty-title">{{ search || activeFilter!=='all' ? 'No results found' : 'No activities yet' }}</div>
             <div class="vt-empty-sub">{{ search || activeFilter!=='all' ? 'Try adjusting your search or filter' : 'Add your first activity to get started' }}</div>
             <button v-if="!search && activeFilter==='all'" class="nim-btn nim-btn-primary" :disabled="!$canCreate('admin')" style="margin-top:14px" @click="openAdd"><span v-html="icon('plus',13)"></span> New Activity</button>
@@ -58,6 +59,7 @@
         </tr>
         <tr v-else v-for="a in filtered" :key="a.name" class="inv-row" :class="a.disabled ? 'vt-row-disabled' : ''" @click="openEdit(a)">
           <td class="vt-td vt-td-mono">{{ a.name }}</td>
+          <td class="vt-td" :class="a.project_label ? '' : 'vt-td-secondary'">{{ a.project_label || '—' }}</td>
           <td class="vt-td"><div class="vt-vendor-name inv-customer">{{ a.activity_name || a.name }}</div></td>
           <td class="vt-td"><span class="vt-badge vt-badge-blue">{{ a.category || '—' }}</span></td>
           <td class="vt-td" :class="isUsed(a) ? '' : 'vt-td-secondary'">{{ usedOnText(a, usage) }}</td>
@@ -78,7 +80,7 @@
     </table>
     <div class="vt-footer" v-if="!loading && list.length">Showing <strong>{{ filtered.length }}</strong> of <strong>{{ list.length }}</strong> activities</div>
   </div>
-  <p style="margin:10px 4px;font-size:12px;color:#6b7280">Only active activities appear when you create a contract. An activity can be used on one contract only, so create a new activity for each contract. An activity used on a contract can be deactivated but not deleted.</p>
+  <p style="margin:10px 4px;font-size:12px;color:#6b7280">Only active activities of the contract's project appear when you create a contract. An activity belongs to one project and can be used on one contract only, so create a new activity for each contract. An activity used on a contract can be deactivated but not deleted.</p>
 
   <!-- Add / Edit drawer -->
   <Teleport to="body">
@@ -98,6 +100,15 @@
         <div class="inv-dbody" style="padding:24px;overflow-y:auto;flex:1">
           <div class="inv-sec-lbl" style="margin-top:0">Activity</div>
           <div class="inv-fg inv-fg2">
+            <div class="inv-field" style="grid-column:span 2">
+              <label class="inv-lbl">Project <span class="nim-req">*</span></label>
+              <select v-model="form.project" class="inv-fi" :style="errStyle('project')" @change="delete formErrors.project; delete formErrors.activity_name">
+                <option value="">Select project</option>
+                <option v-for="p in projectOptions" :key="p.name" :value="p.name">{{ p.project_name || p.name }}</option>
+              </select>
+              <div v-if="formErrors.project" class="ct-err">{{ formErrors.project }}</div>
+              <div v-else class="ct-hint">The activity can only be used on a contract of this project.</div>
+            </div>
             <div class="inv-field">
               <label class="inv-lbl">Code <span class="nim-req">*</span></label>
               <input v-model="form.activity_code" class="inv-fi" :style="errStyle('activity_code')" :readonly="drawerMode==='edit'" maxlength="20" placeholder="ACT-004"
@@ -184,6 +195,7 @@ const DT = "Labour Activity";
 const FILTERS = [{ k: "all", l: "All" }, { k: "active", l: "Active" }, { k: "inactive", l: "Inactive" }];
 
 const list = ref([]);
+const projects = ref([]);
 // Activity code -> the contract that uses it (e.g. "LC-2026-0001"), filled in load().
 const usage = ref({});
 const loading = ref(true);
@@ -201,7 +213,7 @@ const form = reactive({});
 
 function blankForm() {
   return {
-    name: "", activity_code: "", activity_name: "", category: ACTIVITY_CATEGORIES[0],
+    name: "", activity_code: "", project: "", activity_name: "", category: ACTIVITY_CATEGORIES[0],
     owner: "", creation: "", modified: "", modified_by: "",
   };
 }
@@ -211,6 +223,8 @@ function resetForm(src) {
   Object.assign(form, blankForm(), src || {});
 }
 
+// Only open projects can be picked; the activity's own project stays listed even if it has since been closed.
+const projectOptions = computed(() => projects.value.filter((p) => p.status !== "Closed" || p.name === form.project));
 const isUsed = (a) => usedOnText(a, usage.value) !== "Not used";
 const counts = computed(() => countsFor(list.value));
 const filtered = computed(() =>
@@ -240,11 +254,13 @@ function errStyle(f) { return formErrors[f] ? "border-color:#dc2626;background:#
 async function load() {
   loading.value = true;
   try {
-    const rows = await apiList(DT, {
-      fields: ["name", "activity_code", "activity_name", "category", "disabled", "owner", "creation", "modified", "modified_by"],
+    const [rows, prj] = await Promise.all([apiList(DT, {
+      fields: ["name", "activity_code", "project", "activity_name", "category", "disabled", "owner", "creation", "modified", "modified_by"],
       order: "creation desc", limit: 500,
-    });
-    list.value = rows || [];
+    }), apiList("Project", { fields: ["name", "project_name", "status"], limit: 1000 })]);
+    projects.value = prj || [];
+    const pnames = Object.fromEntries(projects.value.map((p) => [p.name, p.project_name || p.name]));
+    list.value = (rows || []).map((r) => ({ ...r, project_label: r.project ? (pnames[r.project] || r.project) : "" }));
     // Which contract uses each activity. If the user can't read contracts, every activity shows "Not used"; the server still blocks delete.
     try { usage.value = buildUsage(await apiList("Labour Contract", { fields: ["name", "activity"], limit: 1000 })); } catch (_) { usage.value = {}; }
   } catch (e) {
@@ -275,6 +291,7 @@ async function saveActivity() {
       doctype: DT,
       ...(drawerMode.value === "edit" ? { name: form.name } : { activity_code: form.activity_code.trim().toUpperCase() }),
       company,
+      project: form.project,
       activity_name: cleanName(form.activity_name),
       category: form.category,
     });

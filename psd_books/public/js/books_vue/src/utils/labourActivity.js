@@ -41,7 +41,7 @@ export function countsFor(list) {
 export function matchesSearch(a, q) {
 	const s = String(q || "").trim().toLowerCase();
 	if (!s) return true;
-	return [a.activity_name, a.name, a.category]
+	return [a.activity_name, a.name, a.category, a.project_label]
 		.some((v) => String(v || "").toLowerCase().includes(s));
 }
 
@@ -58,11 +58,12 @@ export function buildUsage(contracts = []) {
 	return out;
 }
 
-// Activities that can still be put on a contract: active, and not on any other contract.
-// `keep` is the activity already on the contract being edited; it stays listed.
-export function freeActivities(activities = [], contracts = [], editingName = "", keep = "") {
+// Activities that can still be put on a contract: active, on the contract's project, and not on any other contract.
+// `keep` is the activity already on the contract being edited; it stays listed. `project` undefined = no project filter;
+// "" (no project chosen yet) lists none.
+export function freeActivities(activities = [], contracts = [], editingName = "", keep = "", project = undefined) {
 	const taken = new Set((contracts || []).filter((c) => c.name !== editingName).map((c) => c.activity));
-	return (activities || []).filter((a) => a.name === keep || (!a.disabled && !taken.has(a.name)));
+	return (activities || []).filter((a) => a.name === keep || (!a.disabled && !taken.has(a.name) && (project === undefined || a.project === project)));
 }
 
 // Returns { field: message }. `list` = loaded activities, `editingName` = code being edited ("" for new).
@@ -75,10 +76,12 @@ export function validateActivity(form, list = [], editingName = "") {
 		else if (!ACTIVITY_CODE_RE.test(code)) e.activity_code = "Invalid code. Use letters, digits and dashes, e.g. ACT-004";
 		else if (list.some((a) => String(a.name || "").toUpperCase() === code)) e.activity_code = "Code " + code + " already exists";
 	}
+	if (!form.project) e.project = "Select the project";
 	if (!name) e.activity_name = "Activity name is required";
 	else {
-		const dup = list.find((a) => cleanName(a.activity_name).toLowerCase() === name.toLowerCase() && a.name !== editingName);
-		if (dup) e.activity_name = "An activity named " + name + " already exists (" + dup.name + ")";
+		// The same name may exist on another project.
+		const dup = list.find((a) => cleanName(a.activity_name).toLowerCase() === name.toLowerCase() && a.name !== editingName && (a.project || "") === (form.project || ""));
+		if (dup) e.activity_name = "An activity named " + name + " already exists on this project (" + dup.name + ")";
 	}
 	if (!ACTIVITY_CATEGORIES.includes(form.category)) e.category = "Choose a category";
 	return e;

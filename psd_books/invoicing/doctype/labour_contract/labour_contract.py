@@ -9,6 +9,7 @@ One contract = one task/activity on one project, given to one contractor for one
 - Pending approval, Approved and Closed are locked: no edits (so the value cannot change once approved).
 - Blocked on send and on approve: contractor's tax certificate expired or contractor inactive, contractor
   contract value not above zero. A contractor may hold any number of open contracts.
+- The activity must belong to the contract's project (Labour Activity.project).
 - An activity is used on one contract only, ever: another contract (any project, any status, Closed included) on the
   same activity is refused. Checked on new contracts and when the activity is changed. A deleted draft frees its activity.
 - Delete only while the contract was never sent for approval; afterwards close it instead.
@@ -156,6 +157,13 @@ def check_activity(doc):
 		frappe.throw(_("Activity {0} is inactive.").format(doc.activity))
 
 
+def check_activity_project(doc):
+	"""The activity must belong to the contract's project (an older activity with no project is let through)."""
+	ap = frappe.db.get_value("Labour Activity", doc.activity, "project")
+	if ap and ap != doc.project:
+		frappe.throw(_("Activity {0} belongs to project {1}, not {2}. Choose an activity of this project.").format(doc.activity, ap, doc.project))
+
+
 def check_delete(doc, roles, bill_refs=None):
 	"""Delete is allowed for a Draft never sent, or a Closed contract (Director only, no weekly bill line on it)."""
 	if doc.status == DRAFT and not doc.raised_by:
@@ -192,6 +200,7 @@ class LabourContract(Document):
 		if frappe.db.get_value("Project", self.project, "status") == "Closed":
 			frappe.throw(_("Project {0} is Closed. It can't be used on new documents.").format(self.project))
 		check_activity(self)
+		check_activity_project(self)
 
 	def on_trash(self):
 		bills = frappe.get_all("Labour Weekly Bill Line", filters={"contract": self.name}, pluck="parent") if self.status == CLOSED else []

@@ -23,6 +23,14 @@
  "custom": 0,
  "fields": [
   {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "activity_code",
    "fieldtype": "Data",
    "label": "Code",

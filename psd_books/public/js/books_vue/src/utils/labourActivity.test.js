@@ -5,11 +5,11 @@ import {
 } from "./labourActivity.js";
 
 const list = [
-	{ name: "ACT-001", activity_name: "Painting house", category: "Finishing", disabled: 0 },
-	{ name: "ACT-002", activity_name: "Blockwork", category: "Structure", disabled: 0 },
-	{ name: "ACT-003", activity_name: "Plastering", category: "Finishing", disabled: 1 },
+	{ name: "ACT-001", project: "P1", activity_name: "Painting house", category: "Finishing", disabled: 0 },
+	{ name: "ACT-002", project: "P1", activity_name: "Blockwork", category: "Structure", disabled: 0 },
+	{ name: "ACT-003", project: "P1", activity_name: "Plastering", category: "Finishing", disabled: 1 },
 ];
-const ok = { activity_code: "ACT-004", activity_name: "Tiling", category: "Finishing" };
+const ok = { activity_code: "ACT-004", project: "P1", activity_name: "Tiling", category: "Finishing" };
 
 describe("code and name helpers", () => {
 	it("accepts letters, digits and dashes only", () => {
@@ -47,8 +47,8 @@ describe("used on", () => {
 
 describe("validateActivity", () => {
 	it("passes a complete new activity", () => { expect(validateActivity(ok, list, "")).toEqual({}); });
-	it("requires code, name and category", () => {
-		expect(Object.keys(validateActivity({}, list, "")).sort()).toEqual(["activity_code", "activity_name", "category"]);
+	it("requires project, code, name and category", () => {
+		expect(Object.keys(validateActivity({}, list, "")).sort()).toEqual(["activity_code", "activity_name", "category", "project"]);
 	});
 	it("rejects a bad code", () => { expect(validateActivity({ ...ok, activity_code: "ACT 4" }, list, "").activity_code).toMatch(/Invalid code/); });
 	it("rejects a duplicate code, case-insensitive", () => {
@@ -59,14 +59,21 @@ describe("validateActivity", () => {
 		expect(validateActivity({ ...ok, activity_name: "painting   house" }, list, "").activity_name).toMatch(/ACT-001/);
 	});
 	it("allows keeping its own name when editing, and skips the code check", () => {
-		expect(validateActivity({ activity_name: "Blockwork", category: "Structure" }, list, "ACT-002")).toEqual({});
+		expect(validateActivity({ project: "P1", activity_name: "Blockwork", category: "Structure" }, list, "ACT-002")).toEqual({});
 	});
 	it("still blocks another activity's name when editing", () => {
-		expect(validateActivity({ activity_name: "Plastering", category: "Structure" }, list, "ACT-002").activity_name).toMatch(/ACT-003/);
+		expect(validateActivity({ project: "P1", activity_name: "Plastering", category: "Structure" }, list, "ACT-002").activity_name).toMatch(/ACT-003/);
 	});
 	it("rejects an unknown category", () => {
 		expect(validateActivity({ ...ok, category: "Roofing" }, list, "").category).toBe("Choose a category");
 		for (const c of ACTIVITY_CATEGORIES) expect(validateActivity({ ...ok, category: c }, list, "")).toEqual({});
+	});
+});
+
+describe("same name on another project", () => {
+	it("is allowed, and a duplicate on the same project is refused", () => {
+		expect(validateActivity({ ...ok, project: "P2", activity_name: "Blockwork" }, list, "")).toEqual({});
+		expect(validateActivity({ ...ok, project: "P1", activity_name: "Blockwork" }, list, "").activity_name).toMatch(/already exists on this project \(ACT-002\)/);
 	});
 });
 
@@ -82,6 +89,13 @@ describe("buildUsage and freeActivities", () => {
 	it("lists only active activities that are on no contract", () => {
 		const acts = [...list, { name: "ACT-004", activity_name: "Tiling", disabled: 0 }];
 		expect(freeActivities(acts, contracts).map((a) => a.name)).toEqual(["ACT-004"]);
+	});
+	it("lists only the activities of the contract's project", () => {
+		const acts = [{ name: "ACT-004", project: "P1", disabled: 0 }, { name: "ACT-005", project: "P2", disabled: 0 }, { name: "ACT-006", disabled: 0 }];
+		expect(freeActivities(acts, [], "", "", "P1").map((a) => a.name)).toEqual(["ACT-004"]);
+		expect(freeActivities(acts, [], "", "", "P2").map((a) => a.name)).toEqual(["ACT-005"]);
+		expect(freeActivities(acts, [], "", "", "")).toEqual([]);   // no project chosen yet
+		expect(freeActivities(acts, [], "", "ACT-005", "P1").map((a) => a.name)).toEqual(["ACT-004", "ACT-005"]);   // the one already on the contract stays
 	});
 	it("keeps the activity of the contract being edited", () => {
 		const acts = [...list, { name: "ACT-004", activity_name: "Tiling", disabled: 0 }];

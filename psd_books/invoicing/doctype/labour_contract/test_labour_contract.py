@@ -260,3 +260,19 @@ class TestActivityUsedOnce(unittest.TestCase):
 		with self.assertRaises(Exception) as cm:
 			lc.check_activity(self._doc(True, None, [], disabled=1))
 		self.assertIn("inactive", str(cm.exception))
+
+class TestActivityOnTheContractsProject(unittest.TestCase):
+	def _check(self, activity_project, contract_project="PRJ-0001"):
+		frappe.db.get_value = mock.MagicMock(return_value=activity_project)
+		lc.check_activity_project(types.SimpleNamespace(activity="ACT-001", project=contract_project))
+
+	def test_activity_of_the_same_project_passes(self):
+		self._check("PRJ-0001")
+
+	def test_activity_of_another_project_is_refused(self):
+		with self.assertRaises(Exception) as cm:
+			self._check("PRJ-0002")
+		self.assertIn("belongs to project PRJ-0002", str(cm.exception))
+
+	def test_older_activity_with_no_project_is_let_through(self):
+		self._check(None)

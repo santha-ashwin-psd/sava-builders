@@ -161,7 +161,7 @@
                     </td>
                     <td class="vt-td"><input v-model="r.area_of_work" class="inv-fi" style="width:120px" :disabled="!ac.canEdit" :aria-label="'Area of work, ' + r.employee_name"/></td>
                     <td v-for="d in DAYS" :key="d.key" class="vt-td" style="text-align:center">
-                      <input type="checkbox" :checked="!!Number(r[d.key])" :disabled="!ac.canEdit || !canTick(r, d.key)" :title="dayTitle(r, d.key)" :aria-label="'Present ' + d.label + ', ' + r.employee_name" @change="r[d.key] = $event.target.checked ? 1 : 0"/>
+                      <input type="checkbox" :checked="!!Number(r[d.key])" :disabled="!ac.canEdit || !canTick(r, d.key, isClosed(d.key))" :title="dayTitle(r, d.key)" :aria-label="'Present ' + d.label + ', ' + r.employee_name" @change="r[d.key] = $event.target.checked ? 1 : 0"/>
                     </td>
                     <td class="vt-td vt-td-r">{{ figures(r).days }}</td>
                     <td class="vt-td vt-td-r"><input type="text" inputmode="decimal" autocomplete="off" :value="r.rate" @input="onNumInput($event, r, 'rate')" class="inv-fi" style="width:80px;text-align:right" :disabled="!ac.canEdit" :aria-label="'Rate per day, ' + r.employee_name"/></td>
@@ -285,7 +285,7 @@ function resetForm(src) {
   Object.keys(formErrors).forEach((k) => delete formErrors[k]);
   Object.keys(form).forEach((k) => delete form[k]);
   Object.assign(form, blank(), src || {});
-  rows.value = []; existingSheet.value = ""; addedMsg.value = "";
+  rows.value = []; existingSheet.value = ""; addedMsg.value = ""; openDays.value = null;
 }
 
 const counts = computed(() => countsFor(list.value));
@@ -304,7 +304,9 @@ const badgeClass = (st) => (st === CANCELLED ? "red" : statusClass(st));
 const totals = computed(() => totalsOf(rows.value));
 const blockers = computed(() => sheetBlockers(rows.value));
 const dates = computed(() => dayDates(form.week_date || todayISO()));
-const dayTitle = (r, key) => (r.taken && r.taken[key] ? "Already ticked on sheet " + r.taken[key] : r.locked ? "Not on this project: days are fixed" : "");
+const openDays = ref(null);   // day keys this user may tick (server): all for a Director or the Administrator, else only today; null = not loaded
+const isClosed = (key) => Array.isArray(openDays.value) && !openDays.value.includes(key);
+const dayTitle = (r, key) => (r.taken && r.taken[key] ? "Already ticked on sheet " + r.taken[key] : r.locked ? "Not on this project: days are fixed" : isClosed(key) ? "Only the current day can be ticked. A Director or the Administrator can change any day." : "");
 const fmtOt = (v) => (Math.round((Number(v) || 0) * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function errStyle(f) { return formErrors[f] ? "border-color:#dc2626;background:#fff5f5" : ""; }
@@ -334,6 +336,7 @@ async function refreshRows(saved) {
   try {
     const p = await apiGET(API + "preview", { week_date: form.week_date, project: form.project, name: form.name || null });
     existingSheet.value = p.existing_sheet || "";
+    openDays.value = p.open_days || null;
     const m = mergeRows(p.rows || [], saved === undefined ? rows.value : saved, p.workers || {});
     rows.value = m.rows;
     if (m.added.length) addedMsg.value = "New workers added to this sheet: " + m.added.join(", ") + ".";
